@@ -8,8 +8,11 @@ from collections import Counter
 from collections.abc import Callable, Sequence
 from datetime import datetime
 
+from sqlalchemy import Engine
+
 from signalbot.collector.freshness import check_symbol, watchlist_is_fresh
 from signalbot.collector.gap_check import check_gaps
+from signalbot.collector.kline_archive import DailyReport, KlineArchive, download_daily
 from signalbot.collector.oi_archive import OpenInterestArchive
 from signalbot.collector.oi_verify import ArchiveVerifier, VerifyReport
 from signalbot.collector.open_interest import compare_sources
@@ -27,6 +30,7 @@ from signalbot.exchange.client import PublicExchange
 from signalbot.logging_setup import setup_logging
 from signalbot.regime.classifier import Regime
 from signalbot.scanner.scan import ScanResult, scan
+from signalbot.universe.build import build_past_universe, list_15m_files
 from signalbot.universe.selector import refresh_universe
 
 log = logging.getLogger(__name__)
@@ -100,6 +104,15 @@ def build_parser() -> argparse.ArgumentParser:
         "--recheck", action="store_true", help="replace all earlier results for these coins"
     )
 
+    history = commands.add_parser("history", help="rebuild past watchlists")
+    actions = history.add_subparsers(dest="action", required=True)
+    actions.add_parser(
+        "download-daily", help="download all missing daily candles; safe to repeat"
+    )
+    actions.add_parser(
+        "checkpoint",
+        help="show past watchlists and the 15m download size; downloads no 15m data",
+    )
     commands.add_parser(
         "scan", help="print setups on the latest closed 15m bar; sends nothing"
     )
@@ -248,6 +261,57 @@ def _scan(config: AppConfig) -> int:
         engine.dispose()
 
 
+def _print_daily(report: DailyReport) -> int:
+    print(
+        f"{'complete' if report.complete else 'INCOMPLETE'}: {report.symbols} symbols, "
+        f"{report.files} files, {report.new_files} new "
+        f"({report.new_bytes / 1e6:.1f} MB, {report.new_candles} candles)"
+    )
+    for label, error in report.errors.items():
+        print(f"  {label}: {error}")
+    return 0 if report.complete else 1
+
+
+async def _checkpoint(archive: KlineArchive, engine: Engine, config: AppConfig) -> int:
+    """Only lists the 15m files. Downloading them needs separate approval."""
+    result = build_past_universe(engine, config.exchange.primary, config.universe)
+    listed, unclear = result.listed, result.unclear
+    print(f"Lists: {len(result.lists)}, {result.lists[0].month} to {result.lists[-1].month}")
+    print(f"Coins on at least one list: {len(listed)}")
+    print(f"Contracts that need a decision: {len(unclear)}")
+    for market_id, found in unclear.items():
+        ranks = [m.rank for w in result.lists for m in w.unclear if m.market_id == market_id]
+        print(f"  {market_id}: {len(found)} month(s) from {found[0]}, best rank {min(ranks)}")
+    reused = result.reused()
+    print(f"Symbols that may have been reused: {len(reused)}")
+    for market_id, days in reused.items():
+        print(f"  {market_id}: {', '.join(day.isoformat() for day in days)}")
+
+    limit = config.collection.archive_concurrency
+    for label, wanted in (
+        ("Confirmed coins and BTC", listed),
+        ("Including contracts that need a decision", {**unclear, **listed}),
+    ):
+        files = await list_15m_files(archive, wanted, limit)
+        flat = [file for group in files.values() for file in group]
+        print(
+            f"{label}: {len(files)} symbols, {len(flat)} monthly 15m files, "
+            f"{sum(file.size for file in flat) / 1e6:.0f} MB compressed"
+        )
+        for market_id, group in files.items():
+            if not group:
+                print(f"  no 15m files: {market_id}")
+    return 0
+
+
+async def _history(args: argparse.Namespace, engine: Engine, config: AppConfig) -> int:
+    limit = config.collection.archive_concurrency
+    async with KlineArchive(config.retry, limit) as archive:
+        if args.action == "download-daily":
+            return _print_daily(await download_daily(archive, engine, limit))
+        return await _checkpoint(archive, engine, config)
+
+
 async def _execute(
     args: argparse.Namespace,
     config: AppConfig,
@@ -314,6 +378,8 @@ def main(argv: Sequence[str] | None = None) -> int:
         with collector_lock(engine) as check_lock:
             if abandoned := repo.close_abandoned_runs():
                 log.warning("marked %d interrupted run(s) as failed", abandoned)
+            if args.command == "history":
+                return asyncio.run(_history(args, engine, config))
             return asyncio.run(_execute(args, config, repo, check_lock))
     except KeyboardInterrupt:
         log.info("stopped; saved data is kept and the next run will continue from it")
