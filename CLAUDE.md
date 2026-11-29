@@ -25,8 +25,8 @@ SILVER/USDT: disabled until the exact exchange/instrument is verified. Never sub
 - Open interest: use only the verified archive series (never the raw archive), and only readings at or before t - 15 minutes.
 
 ## Stack
-Python 3.12, uv, ccxt, pandas, pandas-ta, PostgreSQL + TimescaleDB (Docker),
-SQLAlchemy, python-telegram-bot, pytest. Dev OS: Windows 11 (use PowerShell-compatible commands).
+Python 3.12, uv, ccxt, pandas (indicators are our own code, no pandas-ta),
+PostgreSQL + TimescaleDB (Docker), SQLAlchemy, python-telegram-bot, pytest. Dev OS: Windows 11 (use PowerShell-compatible commands).
 
 ## Conventions
 - Code in src/, tests in tests/. Run `uv run pytest` before finishing a task.
