@@ -176,6 +176,25 @@ class Repository:
                     )
                 )
 
+    def deactivate_missing(self, exchange: str, listed: Sequence[str]) -> None:
+        table = Instrument.__table__
+        with self.engine.begin() as connection:
+            connection.execute(
+                update(table)
+                .where(
+                    table.c.exchange == exchange,
+                    table.c.active,
+                    table.c.symbol.not_in(listed),
+                )
+                .values(active=False, updated_at=func.now())
+            )
+
+    def active_symbols(self, exchange: str) -> set[str]:
+        table = Instrument.__table__
+        query = select(table.c.symbol).where(table.c.exchange == exchange, table.c.active)
+        with self.engine.connect() as connection:
+            return set(connection.scalars(query))
+
     def listed_at(self, exchange: str, symbol: str) -> datetime | None:
         table = Instrument.__table__
         query = select(table.c.listed_at).where(
