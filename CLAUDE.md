@@ -22,6 +22,7 @@ SILVER/USDT: disabled until the exact exchange/instrument is verified. Never sub
 - Backtests include fees, slippage and funding.
 - Judge strategies by expectancy and profit factor, not win rate alone.
 - Limit correlated signals (many alt longs = one BTC bet).
+- Open interest: use only the verified archive series (never the raw archive), and only readings at or before t - 15 minutes.
 
 ## Stack
 Python 3.12, uv, ccxt, pandas, pandas-ta, PostgreSQL + TimescaleDB (Docker),
@@ -32,6 +33,7 @@ SQLAlchemy, python-telegram-bot, pytest. Dev OS: Windows 11 (use PowerShell-comp
 - Small modules, type hints, clear logging.
 - Use the Context7 MCP to check current library docs before writing integration code.
 - Commit after each working step with a clear message.
+- Windows/PowerShell: never use long shell heredocs for multi-line edits. Use the Edit/Write tools or a script file, then verify the change was made.
 
 ## Roadmap
 1. Data foundation (candles, funding, open interest, DB)
