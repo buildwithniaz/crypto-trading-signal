@@ -24,7 +24,7 @@ Read this first when resuming, then the approved plan in
 | 5. Backtester and costs | Done (details below) |
 | 6. Metrics, trial log and report, including trades per week | Done (details below) |
 | 7. Setups B and C | Done (details below) |
-| 8. Past watchlists: daily data, **checkpoint**, then 15m data | **Next** |
+| 8. Past watchlists: daily data, **checkpoint**, then 15m data | **Waiting for the user at the checkpoint.** Daily data and lists are done; no 15m download |
 | 9. Walk-forward, baselines and development report | Not started |
 | 10. Review, then the holdout if approved | Not started |
 
@@ -244,7 +244,65 @@ test fail:
   minimum didn't change.
 - The scanner comparison now covers at least one signal from every strategy.
 
+### Step 8, part 1: daily data and past watchlists (30 November 2026, local time)
+
+**Stopped at the checkpoint.** Read
+[phase-2-checkpoint-watchlists.md](phase-2-checkpoint-watchlists.md) first. **Don't
+download any 15m or funding archive files until the user approves.**
+
+**Built** (commit `616e58c`; all 1,003 tests passed)
+- **`collector/kline_archive.py`:** lists archive files, and downloads and strictly
+  checks daily ones. The daily download is resumable, and each file is saved in its
+  own transaction. Any error makes the whole download incomplete.
+- **`universe/past.py`:** the list rules. **`universe/build.py`:** builds every list
+  and lists the 15m files needed, without downloading them.
+- **Migration 0006:** `research.archive_files` and `research.daily_candles`, already
+  in the real database. The research login can't read them yet.
+- **Commands:** `signalbot history download-daily` and `signalbot history checkpoint`.
+  There's no 15m download command yet.
+
+**Results**
+- **Download complete:** 940 symbols and 20,103 files (34.2 MB), with 600,278 candles
+  and no errors. My first count missed 22 contracts: 5 with Chinese names and 17
+  `SETTLED` ones. Archive symbols are never merged.
+- **Lists:** 45 lists, from March 2023 to November 2026. 112 coins are on at least
+  one list, and 92 of them aren't on today's watchlist.
+- **Not final:** 17 lists, because five contracts (EOS, MATIC, RNDR, SXP and TOMO)
+  aren't in our records. Counting all five as crypto would make it 117 coins.
+- **Checks:** all 45 lists match a separate rebuild, and also match when later data
+  is removed. These checks use the same daily data and contract types.
+
+**Details the plan left open**
+- A break in trading of more than 7 days restarts a coin's listing age.
+- A coin must have traded on the day before the list is made.
+- Every unclear contract ranked above the last confirmed coin needs a decision.
+- Each coin's 15m data covers 4 months before its first list to 1 month after its
+  last one. BTC covers every month.
+
+**The user needs to decide:**
+1. Are the five unclear contracts crypto? *Recommended: count all five as crypto.*
+   The code needs a way to record the user's answers. Don't edit `instruments`.
+2. Can the 15m and funding data be downloaded? *Recommended: only data from before
+   the holdout.* That's up to 1,852 files of each (234 MB for 15m and 1.9 MB for
+   funding), or about 1.8 GB in the database. Leave out the holdout months until the
+   user approves opening the holdout.
+3. Only before the holdout: where should November 2026 funding come from? It isn't
+   in the archive yet.
+
+**After approval:** record the decisions and rebuild the lists. Then build the 15m and
+funding import with separate research tables, limited to the approved dates. Compare
+shared coins with API data, including funding. Don't fill the 24 June 2026 funding
+gap, even if the archive has it. Then start step 9.
+
 ## Open issues
+
+- **14 January 2025:** the archive's daily volume is 0.6-1.9% lower than our 15m data
+  for all 17 coins compared that day. The cause is unknown. It doesn't change any
+  list. **Compare that day's 15m candles before using them.**
+- **PUMPUSDT:** it may be two different contracts. **Leave out everything from before
+  2025-07-10 when importing 15m data.** Check new coins for the same problem.
+- **Coins that stop trading:** files can continue with flat prices and no volume.
+  Use actual trading, not whether a file exists.
 
 - **Slow tests:** the signal look-ahead tests take about 4 minutes.
 
