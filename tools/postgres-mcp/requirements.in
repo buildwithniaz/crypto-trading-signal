@@ -1,0 +1,5 @@
+# To update the pinned versions in constraints.txt (then retest the MCP):
+#   uv pip compile tools/postgres-mcp/requirements.in --overrides tools/postgres-mcp/overrides.txt --python-version 3.12 --python-platform windows --no-annotate -o tools/postgres-mcp/constraints.txt
+postgres-mcp==0.3.0
+# 0.3.0 was written for version 1 of the MCP library.
+mcp[cli]<2

@@ -1,0 +1,3 @@
+# postgres-mcp 0.3.0 needs pglast==7.2.0, which is no longer on PyPI.
+# 7.20 is the closest release still available, in the same major series.
+pglast==7.20
