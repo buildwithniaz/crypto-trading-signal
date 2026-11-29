@@ -106,7 +106,8 @@ class DatabaseSettings(BaseSettings):
         extra="ignore",
     )
 
-    host: str = "localhost"
+    # Not "localhost": Windows tries IPv6 first, but Docker only listens on IPv4.
+    host: str = "127.0.0.1"
     port: int = 5432
     db: str = "crypto_signals"
     user: str = "crypto"
