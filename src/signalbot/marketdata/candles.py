@@ -6,6 +6,8 @@ from datetime import datetime
 import pandas as pd
 from sqlalchemy import Engine, text
 
+from signalbot.marketdata.scope import DataScope
+
 COLUMNS = ["open", "high", "low", "close", "volume"]
 
 
@@ -14,11 +16,11 @@ def load_candles(
     exchange: str,
     symbols: Sequence[str],
     timeframe: str,
-    end: datetime,
+    scope: DataScope,
     start: datetime | None = None,
 ) -> dict[str, pd.DataFrame]:
-    """Candles that closed at or before `end`, indexed by OPEN time (UTC)."""
-    if end.tzinfo is None or (start is not None and start.tzinfo is None):
+    """Candles that closed at or before the scope's end, indexed by OPEN time (UTC)."""
+    if start is not None and start.tzinfo is None:
         raise ValueError("times must have a timezone")
     query = text(
         """
@@ -40,7 +42,7 @@ def load_candles(
                     "exchange": exchange,
                     "symbol": symbol,
                     "timeframe": timeframe,
-                    "end": end,
+                    "end": scope.end,
                     "start": start,
                 },
             ).all()

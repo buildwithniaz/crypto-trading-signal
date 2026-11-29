@@ -14,12 +14,14 @@ from dataclasses import dataclass
 from datetime import UTC, date, datetime, timedelta
 from typing import Literal
 
+import numpy as np
 import pandas as pd
 from sqlalchemy import Engine, text
 
 from signalbot.db.readonly import require_research_login
 from signalbot.marketdata.candles import load_candles
 from signalbot.marketdata.oi_check import CoinTimeline, run_checks
+from signalbot.marketdata.scope import DataScope
 
 log = logging.getLogger(__name__)
 
@@ -29,6 +31,7 @@ LOOKBACK = timedelta(hours=24)
 # One day of matching readings is needed before API readings can follow the archive.
 MIN_OVERLAP = 48
 DAY = timedelta(days=1)
+STATUS_CODES = {"ok": 0, "blocked": 1, "unavailable": 2}
 
 VERIFIED = "binance-vision:metrics-verified"
 
@@ -118,6 +121,48 @@ class OpenInterestHistory:
             ),
         )
 
+    def changes(
+        self, symbol: str, times: pd.DatetimeIndex, period: timedelta
+    ) -> tuple[np.ndarray, np.ndarray]:
+        """`as_of(t).change(period)` for many times at once, with the same rules.
+
+        Returns the changes (NaN if unavailable) and status codes from STATUS_CODES.
+        """
+        if len(times) and times.max() > self.end:
+            raise ValueError(f"data was only loaded up to {self.end.isoformat()}")
+        change = np.full(len(times), np.nan)
+        status = np.full(len(times), STATUS_CODES["unavailable"])
+        frame = self.__readings.get(symbol)
+        if frame is None or not len(times):
+            return change, status
+        timeline = self.__timelines[symbol]
+        cutoffs = times - LAG
+        index = frame.index
+        amount = frame["amount"].to_numpy(float)
+        # Never-trusted readings get a time later than any cutoff.
+        never = pd.Timestamp.max.tz_localize("UTC").as_unit("us")
+        trusted = pd.DatetimeIndex(timeline.trusted_from.fillna(never))
+
+        latest = index.searchsorted(cutoffs, side="right") - 1
+        found = latest >= 0
+        fresh = found & np.asarray(times - index[np.maximum(latest, 0)] <= MAX_AGE)
+        state = timeline.states.index.searchsorted(cutoffs, side="right") - 1
+        is_blocked = (timeline.states != "").to_numpy()
+        blocked = (state >= 0) & is_blocked[np.maximum(state, 0)]
+        ok = fresh & ~blocked
+        status[ok] = STATUS_CODES["ok"]
+        status[blocked] = STATUS_CODES["blocked"]
+
+        earlier = index.get_indexer(index[np.maximum(latest, 0)] - period)
+        usable = (
+            ok
+            & (earlier >= 0)
+            & np.asarray(trusted[np.maximum(latest, 0)] <= cutoffs)
+            & np.asarray(trusted[np.maximum(earlier, 0)] <= cutoffs)
+        )
+        change[usable] = amount[latest[usable]] / amount[earlier[usable]] - 1
+        return change, status
+
 
 class OpenInterestReader:
     def __init__(self, engine: Engine, exchange: str, excluded_days: Collection[date]) -> None:
@@ -127,15 +172,14 @@ class OpenInterestReader:
         self._exchange = exchange
         self._excluded = frozenset(excluded_days)
 
-    def load(self, end: datetime) -> OpenInterestHistory:
-        """Load everything usable for decisions up to `end`.
+    def load(self, scope: DataScope) -> OpenInterestHistory:
+        """Load everything usable for decisions up to the scope's end.
 
         This always loads every coin from the start of its history. The
         cross-coin check needs them all, and starting later could change
         whether a coin is blocked.
         """
-        if end.tzinfo is None:
-            raise ValueError("the end time must have a timezone")
+        end = scope.end
         query = text(
             """
             SELECT symbol, "timestamp", source, amount, value
@@ -157,7 +201,7 @@ class OpenInterestReader:
             for symbol, group in frame.groupby("symbol", sort=True)
         }
         readings = {symbol: combined for symbol, combined in readings.items() if len(combined)}
-        candles = load_candles(self._engine, self._exchange, list(readings), "15m", end)
+        candles = load_candles(self._engine, self._exchange, list(readings), "15m", scope)
         timelines = run_checks(readings, candles)
         log.info("loaded open interest for %d coins up to %s", len(readings), end.isoformat())
         return OpenInterestHistory(readings, timelines, end)

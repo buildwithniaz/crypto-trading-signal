@@ -18,8 +18,8 @@ Read this first when resuming, then the approved plan in
 |---|---|
 | 0. Branch, approval and starting tests | Done: 291 tests passed, 0 skipped (3 opt-in live tests not run) |
 | 1. OI access, live check and enforcement tests | Done (details below) |
-| 2. Features, readers, holdout guard and look-ahead tests | **Next** |
-| 3. Regime filter | Not started |
+| 2. Features, readers, holdout guard and look-ahead tests | Done (details below) |
+| 3. Regime filter | **Next** |
 | 4. Setup A, end to end | Not started |
 | 5. Backtester and costs | Not started |
 | 6. Metrics, trial log and report, including trades per week | Not started |
@@ -57,6 +57,35 @@ Read this first when resuming, then the approved plan in
   together at three times: 2025-02-03 02:30, 2025-10-10 21:30 (the real crash) and
   2026-08-22 05:30 UTC. The limits weren't changed after seeing this.
 
+### Step 2: features and holdout guard (30 November 2026)
+
+**Built**
+- **`marketdata/scope.py`:** every reader needs a `DataScope`. `development_scope()`
+  stops at 2026-09-01 00:00 UTC. **There's no way to open the holdout yet.** Step 10
+  adds it after approval.
+- **`marketdata/funding.py`:** loads exact settlement times and recorded gaps.
+- **`features/`:** `compute_features(CoinData)` returns one table per timeframe
+  (15m, 30m, 1h and 4h). **Every row is indexed by when it became known**, which is
+  its close time. All timeframes come from 15m candles, and 4h is built from 1h.
+  A missing bar is a row of NaN. Use `latest_known` to join timeframes.
+- **`features/library.py`:** every feature is registered in `FEATURES`. A test fails
+  if a calculation isn't used by a registered feature.
+- **Funding rules:** settlements have a 1-minute lag. Funding is unavailable once a
+  settlement is over 5 minutes overdue, or if its interval crosses a recorded gap.
+- **`OpenInterestHistory.changes`:** a fast version of `as_of(t).change(period)`. A
+  test checks that they match exactly.
+
+**Checked**
+- **Look-ahead tests** (`tests/unit/lookahead.py`): later candles, funding and OI are
+  changed, removed or cut off, then the results must match exactly. Use
+  `find_lookahead` for regimes and setups too. It catches all seven features that
+  were written to cheat.
+- **Import rules:** only `marketdata` can use the database, only `scanner` can use
+  `live_scope`, and only `marketdata` can use `DataScope` directly.
+- **Real data before the holdout (BTC, TAO and EVAA), with no returns calculated:**
+  about 0.4 seconds per coin. TAO funding is unavailable from 04:15 to 12:00 UTC
+  around the June gap, as intended.
+
 ## Open issues
 
 - **OI loading is slow:** about 25 seconds for all 21 coins. Every load starts from
@@ -64,6 +93,9 @@ Read this first when resuming, then the approved plan in
   This is fine for backtests. Check it again for the live scanner (step 4).
 - **OI and volume units:** they haven't been confirmed to count contracts the same
   way. The low block rate suggests they're comparable, but doesn't prove it.
-- **Holdout guard:** it doesn't exist until step 2, so the readers don't refuse
-  holdout dates yet.
+- **Live warm-up:** the live scanner needs about 100 days of candles, including
+  holdout dates. It's the only package allowed to use `live_scope`, and only for
+  the current time. It must never calculate returns.
+- **Funding gaps:** recorded gaps were found using later data. They can only make
+  funding unavailable, never change a rate. The overdue rule doesn't need them.
 - Known data limits are in the plan and the data-quality report.

@@ -18,10 +18,12 @@ from signalbot.db.readonly import (
     ensure_research_role,
     require_research_login,
 )
-from signalbot.db.repository import Repository, Series
+from signalbot.db.repository import MissingRange, Repository, Series
 from signalbot.db.session import make_engine
 from signalbot.marketdata.candles import load_candles
+from signalbot.marketdata.funding import load_funding
 from signalbot.marketdata.oi import OpenInterestReader
+from signalbot.marketdata.scope import development_scope
 
 EXCHANGE = "binanceusdm"
 COIN = "BTC/USDT:USDT"
@@ -252,7 +254,7 @@ def test_reader_never_returns_original_bad_day_or_too_new_readings(
     data: Repository, research: Engine
 ) -> None:
     end = D0 + DAYS * DAY
-    history = OpenInterestReader(research, EXCHANGE, []).load(end)
+    history = OpenInterestReader(research, EXCHANGE, []).load(development_scope(end))
     statuses = set()
     t = D0
     while t <= end:
@@ -274,15 +276,43 @@ def test_excluded_days_in_settings_apply_before_the_database_has_them(
     extra = D0 + 3 * DAY
     t = extra + timedelta(hours=12)
     end = D0 + DAYS * DAY
-    assert OpenInterestReader(research, EXCHANGE, []).load(end).as_of(COIN, t).status == "ok"
+    assert OpenInterestReader(research, EXCHANGE, []).load(development_scope(end)).as_of(COIN, t).status == "ok"
     days: list[date] = [extra.date()]
-    snapshot = OpenInterestReader(research, EXCHANGE, days).load(end).as_of(COIN, t)
+    snapshot = OpenInterestReader(research, EXCHANGE, days).load(development_scope(end)).as_of(COIN, t)
     assert (snapshot.status, snapshot.readings) == ("unavailable", ())
+
+
+def test_funding_stops_at_the_scope_end_and_keeps_recorded_gaps(
+    data: Repository, research: Engine
+) -> None:
+    end = D0 + timedelta(hours=8)
+    late = timedelta(milliseconds=2)
+    times = [D0, end, end + late]
+    data.write(
+        Series("funding", EXCHANGE, COIN),
+        [
+            {
+                "exchange": EXCHANGE,
+                "symbol": COIN,
+                "timestamp": time,
+                "rate": Decimal("0.0001"),
+                "source": API,
+            }
+            for time in times
+        ],
+    )
+    gap = MissingRange(D0 + late, end - late, 1)
+    data.reconcile_gaps(Series("funding", EXCHANGE, COIN), [gap], status="review")
+    history = load_funding(research, EXCHANGE, [COIN], development_scope(end))[COIN]
+    assert list(history.rates.index) == [D0, end]
+    assert history.gaps == ((gap.start, gap.end),)
 
 
 def test_candles_are_loaded_only_after_they_close(data: Repository, research: Engine) -> None:
     end = D0 + timedelta(hours=1)
-    frame = load_candles(research, EXCHANGE, [COIN], "15m", end)[COIN]
+    frame = load_candles(research, EXCHANGE, [COIN], "15m", development_scope(end))[COIN]
     assert frame.index[-1] == end - M15
-    early = load_candles(research, EXCHANGE, [COIN], "15m", end - timedelta(milliseconds=1))
+    early = load_candles(
+        research, EXCHANGE, [COIN], "15m", development_scope(end - timedelta(milliseconds=1))
+    )
     assert early[COIN].index[-1] == end - 2 * M15

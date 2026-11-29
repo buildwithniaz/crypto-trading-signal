@@ -1,4 +1,5 @@
-"""Research code can't reach original open interest, except by deliberate tricks.
+"""Research code can't reach original open interest or the holdout, except by
+deliberate tricks.
 
 This covers normal code paths. The database login is the second barrier: it
 can't read the original table at all (see test_oi_access.py).
@@ -26,6 +27,11 @@ FORBIDDEN_MODULES = (
 )
 # DatabaseSettings is the owner's login.
 FORBIDDEN_NAMES = {"DatabaseSettings", "Repository", "OpenInterest", "__import__", "eval", "exec"}
+# Only marketdata may use the database. Everything else gets loaded data.
+DATABASE_MODULES = ("sqlalchemy", "signalbot.db")
+# Where each name may be used. live_scope can read holdout candles, so only
+# the scanner, which never calculates returns, may use it.
+RESTRICTED_NAMES = {"live_scope": "scanner", "DataScope": "marketdata"}
 OI_TEXT = ("open_interest", "binance-vision:metrics", "oi_shift_checks")
 
 
@@ -38,8 +44,20 @@ def _docstrings(tree: ast.AST) -> set[int]:
     return found
 
 
-def violations(code: str, *, is_oi_module: bool = False) -> list[str]:
+def _under(module: str, names: tuple[str, ...]) -> bool:
+    return any(module == name or module.startswith(f"{name}.") for name in names)
+
+
+def violations(
+    code: str, *, is_oi_module: bool = False, package: str = "marketdata"
+) -> list[str]:
     tree = ast.parse(code)
+    forbidden = FORBIDDEN_MODULES
+    if package != "marketdata":
+        forbidden += DATABASE_MODULES
+    blocked_names = FORBIDDEN_NAMES | {
+        name for name, owner in RESTRICTED_NAMES.items() if owner != package
+    }
     docstrings = _docstrings(tree)
     found: list[str] = []
     for node in ast.walk(tree):
@@ -51,10 +69,10 @@ def violations(code: str, *, is_oi_module: bool = False) -> list[str]:
                 found.append("relative import")
             # Also catches "from signalbot.db import repository".
             modules = [node.module or ""] + [f"{node.module}.{a.name}" for a in node.names]
-            found += [a.name for a in node.names if a.name in FORBIDDEN_NAMES]
-        elif isinstance(node, ast.Name) and node.id in FORBIDDEN_NAMES:
+            found += [a.name for a in node.names if a.name in blocked_names]
+        elif isinstance(node, ast.Name) and node.id in blocked_names:
             found.append(node.id)
-        elif isinstance(node, ast.Attribute) and node.attr in FORBIDDEN_NAMES:
+        elif isinstance(node, ast.Attribute) and node.attr in blocked_names:
             found.append(node.attr)
         elif (
             isinstance(node, ast.Constant)
@@ -66,11 +84,7 @@ def violations(code: str, *, is_oi_module: bool = False) -> list[str]:
                 text = text.replace("research.usable_open_interest", "")
                 text = text.replace("binance-vision:metrics-verified", "")
             found += [word for word in OI_TEXT if word in text]
-        found += [
-            module
-            for module in modules
-            if any(module == name or module.startswith(f"{name}.") for name in FORBIDDEN_MODULES)
-        ]
+        found += [module for module in modules if _under(module, forbidden)]
     return found
 
 
@@ -85,7 +99,11 @@ def test_there_is_something_to_check() -> None:
 @pytest.mark.parametrize("path", research_files(), ids=lambda p: str(p.relative_to(SOURCE)))
 def test_research_code_stays_within_its_limits(path: Path) -> None:
     code = path.read_text(encoding="utf-8")
-    assert violations(code, is_oi_module=path == OI_MODULE) == []
+    package = path.relative_to(SOURCE).parts[0]
+    # scope.py defines live_scope, so using that name there is fine.
+    defines_live = path == SOURCE / "marketdata" / "scope.py"
+    found = violations(code, is_oi_module=path == OI_MODULE, package=package)
+    assert [x for x in found if not (defines_live and x == "live_scope")] == []
 
 
 @pytest.mark.parametrize(
@@ -111,6 +129,29 @@ def test_research_code_stays_within_its_limits(path: Path) -> None:
 )
 def test_checker_catches_each_way_around_it(code: str) -> None:
     assert violations(code)
+
+
+@pytest.mark.parametrize("package", ["features", "backtest", "research", "scanner"])
+@pytest.mark.parametrize(
+    "code",
+    [
+        "from sqlalchemy import text",
+        "from signalbot.db.session import make_engine",
+        "from signalbot.marketdata.scope import DataScope",
+        "import signalbot.marketdata.scope as s\ns.DataScope('live', now)",
+    ],
+)
+def test_only_marketdata_can_use_the_database_or_create_scopes(
+    package: str, code: str
+) -> None:
+    assert violations(code, package=package)
+
+
+def test_only_the_scanner_can_ask_for_live_data() -> None:
+    code = "from signalbot.marketdata.scope import live_scope"
+    assert violations(code, package="scanner") == []
+    for package in ("marketdata", "features", "backtest", "research"):
+        assert violations(code, package=package)
 
 
 @pytest.mark.parametrize(
