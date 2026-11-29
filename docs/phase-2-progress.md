@@ -20,8 +20,8 @@ Read this first when resuming, then the approved plan in
 | 1. OI access, live check and enforcement tests | Done (details below) |
 | 2. Features, readers, holdout guard and look-ahead tests | Done (details below) |
 | 3. Regime filter | Done (details below) |
-| 4. Setup A, end to end | **Next** |
-| 5. Backtester and costs | Not started |
+| 4. Setup A, end to end | Done (details below) |
+| 5. Backtester and costs | **Next** |
 | 6. Metrics, trial log and report, including trades per week | Not started |
 | 7. Setups B and C | Not started |
 | 8. Past watchlists: daily data, **checkpoint**, then 15m data | Not started |
@@ -112,11 +112,46 @@ Read this first when resuming, then the approved plan in
 | TAO | 7.0% | 19.0% | 37.9% | 36.2% |
 | EVAA | 14.3% | 10.1% | 46.7% | 29.0% |
 
+### Step 4: Setup A and the scanner (30 November 2026)
+
+**Built**
+- **`setups/base.py`:** the scanner and backtester both use
+  `find_signals(strategy, variant, SetupInput)`. Signals are indexed by when they
+  became known. Rules are written once for longs, and shorts use flipped prices
+  (`Side.price`). A long and a short at the same time cancel each other.
+- **`setups/pullback.py`:** Setup A. **`setups/library.py`:** `STRATEGIES`, with
+  variants in a fixed order. New strategies added there get the look-ahead tests
+  and are compared with the scanner automatically.
+- **`signalbot scan`:** uses only the research login, then prints setups with data
+  times and sources. It sends nothing. Stale candles or funding mean no signal, and
+  stale BTC data stops every coin. Blocked or missing OI doesn't stop signals.
+- **`marketdata/universe.py`:** the latest watchlist, refused for backtests.
+
+**Details the plan left open for Setup A**, decided before seeing any returns:
+- A pullback can start only after a 1h close at least 1 ATR from the anchor. It
+  starts with the first touch and ends with the next close that far away.
+- The trigger must be one of the four 15m bars **after** the touch becomes known.
+- Only an actual signal uses up a pullback. A trigger blocked by the regime or
+  stop limits doesn't.
+- A missing 1h bar starts the tracking over.
+
+**Checked**
+- Every rule and limit, for longs and mirrored shorts.
+- Look-ahead tests for all six variants, around real signal times. A signal
+  written to cheat was caught.
+- Scanner signals exactly match backtester signals, on bars with signals and the
+  bars on either side.
+
 ## Open issues
 
 - **OI loading is slow:** about 25 seconds for all 21 coins. Every load starts from
   the beginning, because starting later could change whether a coin is blocked.
-  This is fine for backtests. Check it again for the live scanner (step 4).
+  This is fine for backtests. `signalbot scan` took **54 seconds** in total, and
+  it loads OI even when it then finds that the candles are stale. Make it faster
+  before using it for live alerts.
+- **Full live scan not tested:** the collector is off, so the real scan stopped
+  because BTC's latest candle was missing, as it should. Scanning was tested
+  only with made-up data.
 - **OI and volume units:** they haven't been confirmed to count contracts the same
   way. The low block rate suggests they're comparable, but doesn't prove it.
 - **Live warm-up:** the live scanner needs about 100 days of candles, including

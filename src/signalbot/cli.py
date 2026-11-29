@@ -6,6 +6,7 @@ import logging
 import sys
 from collections import Counter
 from collections.abc import Callable, Sequence
+from datetime import datetime
 
 from signalbot.collector.freshness import check_symbol, watchlist_is_fresh
 from signalbot.collector.gap_check import check_gaps
@@ -14,11 +15,18 @@ from signalbot.collector.oi_verify import ArchiveVerifier, VerifyReport
 from signalbot.collector.open_interest import compare_sources
 from signalbot.collector.runner import DATASETS, Collector, RunReport
 from signalbot.collector.scheduler import Scheduler
-from signalbot.config import AppConfig, DatabaseSettings, load_config
+from signalbot.config import (
+    AppConfig,
+    DatabaseSettings,
+    ResearchDatabaseSettings,
+    load_config,
+)
 from signalbot.db.repository import Repository
 from signalbot.db.session import collector_lock, make_engine
 from signalbot.exchange.client import PublicExchange
 from signalbot.logging_setup import setup_logging
+from signalbot.regime.classifier import Regime
+from signalbot.scanner.scan import ScanResult, scan
 from signalbot.universe.selector import refresh_universe
 
 log = logging.getLogger(__name__)
@@ -92,6 +100,9 @@ def build_parser() -> argparse.ArgumentParser:
         "--recheck", action="store_true", help="replace all earlier results for these coins"
     )
 
+    commands.add_parser(
+        "scan", help="print setups on the latest closed 15m bar; sends nothing"
+    )
     commands.add_parser("status", parents=[database], help="show data, gaps and freshness")
     commands.add_parser("run", parents=[database], help="keep data current until Ctrl+C")
     return parser
@@ -197,6 +208,46 @@ async def _status(exchange: PublicExchange, repo: Repository, config: AppConfig)
     return 0 if healthy else 1
 
 
+def _print_scan(result: ScanResult) -> int:
+    print(f"Scan at {result.decision_time:%Y-%m-%d %H:%M} UTC")
+    print("Research only: no strategy has been approved, and these aren't recommendations.")
+    for item in result.candidates:
+        oi = f"OI {item.oi_status}"
+        if item.oi_until:
+            oi += f" until {item.oi_until:%Y-%m-%d %H:%M} ({item.oi_source})"
+        print(
+            f"{item.symbol} {item.direction} {item.strategy} {item.variant}: "
+            f"close {item.price:g}, stop {item.stop:g}, regime {Regime(item.regime).name}\n"
+            f"  data: candles until {item.candles_until:%Y-%m-%d %H:%M} ({item.candles_source}), "
+            f"funding until {item.funding_until:%Y-%m-%d %H:%M} ({item.funding_source}), {oi}"
+        )
+    if not result.candidates:
+        print("No setups.")
+    for symbol, why in result.skipped.items():
+        print(f"  not scanned: {symbol}: {why}")
+    return 1 if result.skipped else 0
+
+
+async def _exchange_time(config: AppConfig) -> datetime:
+    async with PublicExchange(config.exchange.primary, config.retry) as exchange:
+        return await exchange.server_time()
+
+
+def _scan(config: AppConfig) -> int:
+    """Uses only the research login, so it can't read the original open interest."""
+    database = ResearchDatabaseSettings()
+    setup_logging(config.logging, [database.password.get_secret_value()])
+    engine = make_engine(database.url())
+    try:
+        now = asyncio.run(_exchange_time(config))
+        return _print_scan(scan(engine, config, config.exchange.primary, now))
+    except Exception:
+        log.exception("scan failed")
+        return 1
+    finally:
+        engine.dispose()
+
+
 async def _execute(
     args: argparse.Namespace,
     config: AppConfig,
@@ -249,6 +300,9 @@ def main(argv: Sequence[str] | None = None) -> int:
     if args.command == "config":
         print(config.model_dump_json(indent=2))
         return 0
+
+    if args.command == "scan":
+        return _scan(config)
 
     database = DatabaseSettings()
     setup_logging(config.logging, [database.password.get_secret_value()])
