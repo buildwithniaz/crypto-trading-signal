@@ -22,8 +22,8 @@ Read this first when resuming, then the approved plan in
 | 3. Regime filter | Done (details below) |
 | 4. Setup A, end to end | Done (details below) |
 | 5. Backtester and costs | Done (details below) |
-| 6. Metrics, trial log and report, including trades per week | **Next** |
-| 7. Setups B and C | Not started |
+| 6. Metrics, trial log and report, including trades per week | Done (details below) |
+| 7. Setups B and C | **Next** |
 | 8. Past watchlists: daily data, **checkpoint**, then 15m data | Not started |
 | 9. Walk-forward, baselines and development report | Not started |
 | 10. Review, then the holdout if approved | Not started |
@@ -179,6 +179,44 @@ test fail:
   because the exact missing time isn't certain.
 
 **Not done yet:** no returns have been calculated on real data.
+
+### Step 6: metrics, trial log and report (30 November 2026)
+
+**Built**
+- **`research/metrics.py`:** every metric in the plan, plus **trades per week** for
+  each strategy and overall. Weeks without trades count too. The 95% ranges come
+  from resampling whole weeks. `None` means a metric can't be calculated, never zero.
+- **`research/trials.py`:** the trial log, which will be `docs/phase-2-trials.jsonl`.
+  **Every real-data backtest must run inside `TrialLog.record`.** It saves a line
+  before the run starts, so failed runs stay on record. If an earlier line changes,
+  the log refuses new runs. Only git history can show whether the last lines were
+  removed or the whole file was replaced, so commit the log after every run. Nothing
+  has been logged yet, because no real-data backtests have been run.
+- **New variants:** changing the strategy, variant, filters, rule code or settings
+  counts as a new variant. Entry delay and slippage tests are reruns: record them in
+  `details`, and **don't use changed settings for `Trial.settings`**.
+- **`research/fingerprint.py` and `version.py`:** identify the exact data, settings
+  and code. Any change to the code in `RULE_PACKAGES`, even a comment, counts as new
+  rules. **Finish the research code before starting real runs**, or the variant count
+  will be too high.
+- **`research/report.py` and `charts.py`:** markdown reports with PNG charts. Every
+  report must explain its survivorship bias, list its data sources and use one period
+  for every strategy. It refuses trades that enter outside that period, because they
+  would be in the equity curve but not the tables.
+- **New package:** `matplotlib`, used without `pyplot`.
+
+**Details the plan left open**, decided before seeing any returns:
+- Profit factor uses each result as a percentage of equity at entry. Otherwise, later
+  trades would count more as the account grows.
+- A trade that breaks even counts as a loss. With no losing trades, profit factor is
+  "undefined".
+- Under 30 trades is marked as a small sample.
+- A group's drawdown uses only its own trades, sized as in the full run.
+
+**Checked**
+- Metrics against hand calculations, and eight ways of changing the trial log.
+- A full sample report and chart, created from made-up trades and looked at. The
+  gross result minus costs equals the net result.
 
 ## Open issues
 
