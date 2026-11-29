@@ -2,7 +2,7 @@
 
 import logging
 import uuid
-from collections.abc import Awaitable, Callable, Sequence
+from collections.abc import Awaitable, Callable, Collection, Sequence
 from dataclasses import dataclass, field
 from datetime import datetime, timedelta
 
@@ -74,6 +74,7 @@ class Collector:
         symbols: Sequence[str] | None = None,
         datasets: Sequence[str] = DATASETS,
         retry_unavailable: bool = False,
+        skip: Collection[str] = (),
     ) -> RunReport:
         report = RunReport(self.repo.start_run(command, self.exchange.id))
         retries_before = self.exchange.retrier.retries
@@ -93,6 +94,7 @@ class Collector:
                 totals=totals,
             )
             targets = await self._targets(symbols, report)
+            targets = [market for market in targets if market.symbol not in skip]
             tasks = self._tasks(job, targets, datasets)
             report.series = len(tasks)
             for task, result in await run_limited(

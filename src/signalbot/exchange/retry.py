@@ -77,6 +77,11 @@ class Retrier:
         self._resume_at = 0.0
         self._blocked: str | None = None
 
+    @property
+    def blocked(self) -> str | None:
+        """Why access was refused, or None if it wasn't."""
+        return self._blocked
+
     async def run[T](self, label: str, call: Callable[[], Awaitable[T]]) -> T:
         for attempt in range(1, self._config.max_attempts + 1):
             await self._wait_until_allowed()

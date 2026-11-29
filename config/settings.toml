@@ -31,10 +31,13 @@ rate_limit_delay_seconds = 30.0
 
 [freshness]
 # Older than this = stale = no signal.
-candle_max_lag_intervals = 1
+# 0: the newest closed candle is required, once the grace period after its
+# close has passed.
+candle_max_lag_intervals = 0
 candle_grace_seconds = 120
 funding_max_age_hours = 9
 open_interest_max_lag_intervals = 2
+watchlist_max_age_hours = 26
 
 [universe]
 size = 20

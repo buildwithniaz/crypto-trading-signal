@@ -56,6 +56,7 @@ class FreshnessConfig(_Section):
     candle_grace_seconds: int = Field(ge=0)
     funding_max_age_hours: int = Field(gt=0)
     open_interest_max_lag_intervals: int = Field(ge=1)
+    watchlist_max_age_hours: int = Field(gt=0)
 
 
 class UniverseConfig(_Section):

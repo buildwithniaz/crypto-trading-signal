@@ -310,6 +310,30 @@ class Repository:
             )
         return run_id
 
+    def close_abandoned_runs(self) -> int:
+        """Mark runs cut off by a crash as failed. Call only while holding the lock."""
+        with self.engine.begin() as connection:
+            result = connection.execute(
+                update(CollectionRun)
+                .where(CollectionRun.status == "running")
+                .values(
+                    status="failed",
+                    finished_at=func.now(),
+                    stats={"errors": {"run": "stopped before it finished"}},
+                )
+            )
+        return result.rowcount
+
+    def recent_runs(self, exchange: str, limit: int) -> list[Any]:
+        query = (
+            select(CollectionRun.__table__)
+            .where(CollectionRun.exchange == exchange)
+            .order_by(CollectionRun.started_at.desc())
+            .limit(limit)
+        )
+        with self.engine.connect() as connection:
+            return list(connection.execute(query))
+
     def finish_run(self, run_id: uuid.UUID, status: str, stats: Row) -> None:
         with self.engine.begin() as connection:
             connection.execute(

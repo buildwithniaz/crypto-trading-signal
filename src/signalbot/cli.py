@@ -4,10 +4,15 @@ import argparse
 import asyncio
 import logging
 import sys
-from collections.abc import Sequence
+from collections import Counter
+from collections.abc import Callable, Sequence
 
+from signalbot.collector.freshness import check_symbol, watchlist_is_fresh
+from signalbot.collector.gap_check import check_gaps
 from signalbot.collector.oi_archive import OpenInterestArchive
+from signalbot.collector.open_interest import compare_sources
 from signalbot.collector.runner import DATASETS, Collector, RunReport
+from signalbot.collector.scheduler import Scheduler
 from signalbot.config import AppConfig, DatabaseSettings, load_config
 from signalbot.db.repository import Repository
 from signalbot.db.session import collector_lock, make_engine
@@ -16,6 +21,13 @@ from signalbot.logging_setup import setup_logging
 from signalbot.universe.selector import refresh_universe
 
 log = logging.getLogger(__name__)
+
+
+def _positive_int(value: str) -> int:
+    number = int(value)
+    if number < 1:
+        raise argparse.ArgumentTypeError("must be 1 or more")
+    return number
 
 
 def build_parser() -> argparse.ArgumentParser:
@@ -31,20 +43,44 @@ def build_parser() -> argparse.ArgumentParser:
         choices=["binanceusdm", "bybit", "okx"],
         help="use a fallback exchange; its data is stored separately",
     )
+    selection = argparse.ArgumentParser(add_help=False)
+    selection.add_argument(
+        "--symbols", nargs="+", help="for example BTC/USDT:USDT (default: the watchlist)"
+    )
+    selection.add_argument(
+        "--datasets", nargs="+", choices=DATASETS, default=DATASETS, help="default: all"
+    )
+
     universe = commands.add_parser("universe", help="manage the watchlist")
     actions = universe.add_subparsers(dest="action", required=True)
     actions.add_parser("refresh", parents=[database], help="select and save a new watchlist")
 
     backfill = commands.add_parser(
-        "backfill", parents=[database], help="fetch all missing history; safe to repeat"
-    )
-    backfill.add_argument("--days", type=int, help="days of history (default: from settings)")
-    backfill.add_argument(
-        "--symbols", nargs="+", help="for example BTC/USDT:USDT (default: the watchlist)"
+        "backfill",
+        parents=[database, selection],
+        help="fetch all missing history; safe to repeat",
     )
     backfill.add_argument(
-        "--datasets", nargs="+", choices=DATASETS, default=DATASETS, help="default: all"
+        "--days", type=_positive_int, help="days of history (default: from settings)"
     )
+    commands.add_parser(
+        "update", parents=[database, selection], help="continue from the newest saved data"
+    )
+
+    gaps = commands.add_parser("gaps", help="find or repair missing data")
+    actions = gaps.add_subparsers(dest="action", required=True)
+    actions.add_parser("check", parents=[database], help="check saved data; downloads none")
+    repair = actions.add_parser(
+        "repair", parents=[database, selection], help="fetch only what is missing"
+    )
+    repair.add_argument(
+        "--retry-unavailable",
+        action="store_true",
+        help="also retry gaps already confirmed as unavailable",
+    )
+
+    commands.add_parser("status", parents=[database], help="show data, gaps and freshness")
+    commands.add_parser("run", parents=[database], help="keep data current until Ctrl+C")
     return parser
 
 
@@ -61,33 +97,118 @@ def _print_report(report: RunReport) -> int:
     return 0 if report.status == "ok" else 1
 
 
-async def _backfill(
-    config: AppConfig, repo: Repository, exchange_id: str, args: argparse.Namespace
+def _print_gaps(repo: Repository, exchange_id: str) -> None:
+    gaps = repo.gaps(exchange_id)
+    counts = Counter((gap.dataset, gap.source, gap.timeframe, gap.status) for gap in gaps)
+    print(f"Gaps: {len(gaps)}")
+    for (dataset, source, timeframe, status), count in sorted(counts.items()):
+        print(" ", *filter(None, (dataset, source, timeframe, f"{status}:")), count)
+
+
+async def _universe_refresh(
+    exchange: PublicExchange, repo: Repository, config: AppConfig
 ) -> int:
-    async with (
-        PublicExchange(exchange_id, config.retry) as exchange,
-        OpenInterestArchive(config.retry, config.collection.archive_concurrency) as archive,
-    ):
-        report = await Collector(exchange, repo, config, archive).run(
-            "backfill",
-            full=True,
-            days=args.days or config.collection.history_days,
-            symbols=args.symbols,
-            datasets=args.datasets,
-        )
-    return _print_report(report)
-
-
-async def _universe_refresh(config: AppConfig, repo: Repository, exchange_id: str) -> int:
-    async with PublicExchange(exchange_id, config.retry) as exchange:
-        selection = await refresh_universe(
-            exchange, repo, config.universe, config.collection.symbol_concurrency
-        )
+    selection = await refresh_universe(
+        exchange, repo, config.universe, config.collection.symbol_concurrency
+    )
     for member in selection.members:
         volume = member.median_daily_volume
         millions = f"{volume / 1_000_000:>9,.0f}M" if volume is not None else "        -"
         print(f"{member.rank or '-':>3} {member.symbol:<22} {millions}  {member.reason}")
     return 1 if selection.missing else 0
+
+
+async def _status(exchange: PublicExchange, repo: Repository, config: AppConfig) -> int:
+    """Read-only. Exit code 1 means something is stale or can't be combined."""
+    now = await exchange.server_time()
+    print(f"{exchange.id} at {now:%Y-%m-%d %H:%M:%S} UTC (exchange time)")
+
+    snapshot = repo.latest_snapshot(exchange.id)
+    if snapshot is None:
+        print("Watchlist: none. Run 'signalbot universe refresh'.")
+        return 1
+    as_of, symbols = snapshot
+    healthy = watchlist_is_fresh(as_of, config.freshness, now)
+    print(
+        f"Watchlist: {len(symbols)} coins, {as_of:%Y-%m-%d %H:%M}, "
+        f"{'fresh' if healthy else 'STALE'}"
+    )
+
+    results = [
+        result
+        for symbol in symbols
+        for result in check_symbol(repo, config, exchange.id, symbol, now)
+    ]
+    stale = [result for result in results if not result.fresh]
+    healthy &= not stale
+    print(f"Series: {len(results) - len(stale)} fresh, {len(stale)} stale")
+    for result in stale:
+        series = result.series
+        print(f"  STALE {series.dataset} {series.symbol} {series.timeframe}: {result.latest}")
+
+    if exchange.capabilities.has_oi_archive:
+        comparisons = {
+            f"{symbol} {timeframe}": compare_sources(
+                repo, exchange.id, symbol, timeframe, exchange.source
+            )
+            for symbol in symbols
+            for timeframe in config.collection.open_interest_timeframes
+        }
+        compatible = sum(result.compatible for result in comparisons.values())
+        healthy &= compatible == len(comparisons)
+        print(f"Open interest archive and API: {compatible} of {len(comparisons)} combinable")
+        for label, comparison in comparisons.items():
+            if not comparison.compatible:
+                print(f"  NOT COMBINABLE {label}: {comparison}")
+
+    _print_gaps(repo, exchange.id)
+    print("Recent runs:")
+    for run in repo.recent_runs(exchange.id, 5):
+        print(
+            f"  {run.started_at:%Y-%m-%d %H:%M:%S} {run.command} {run.status} "
+            f"new={run.stats.get('inserted', '-')} revised={run.stats.get('revised', '-')}"
+        )
+    return 0 if healthy else 1
+
+
+async def _execute(
+    args: argparse.Namespace,
+    config: AppConfig,
+    repo: Repository,
+    check_lock: Callable[[], None] | None,
+) -> int:
+    exchange_id = args.exchange or config.exchange.primary
+    async with (
+        PublicExchange(exchange_id, config.retry) as exchange,
+        OpenInterestArchive(config.retry, config.collection.archive_concurrency) as archive,
+    ):
+        if args.command == "status":
+            return await _status(exchange, repo, config)
+        if args.command == "universe":
+            return await _universe_refresh(exchange, repo, config)
+        if args.command == "gaps" and args.action == "check":
+            now = await exchange.server_time()
+            print(f"Checked {check_gaps(repo, config.collection, exchange_id, now)} series")
+            _print_gaps(repo, exchange_id)
+            return 0
+
+        collector = Collector(exchange, repo, config, archive)
+        if args.command == "run":
+            assert check_lock is not None
+            await Scheduler(collector, check_lock).run()
+            return 1  # not reached: run() only ends by raising an error
+
+        options = {"symbols": args.symbols, "datasets": args.datasets}
+        if args.command == "backfill":
+            days = args.days or config.collection.history_days
+            report = await collector.run("backfill", full=True, days=days, **options)
+        elif args.command == "update":
+            report = await collector.run("update", full=False, **options)
+        else:
+            report = await collector.run(
+                "gaps repair", full=True, retry_unavailable=args.retry_unavailable, **options
+            )
+        return _print_report(report)
 
 
 def main(argv: Sequence[str] | None = None) -> int:
@@ -99,14 +220,18 @@ def main(argv: Sequence[str] | None = None) -> int:
 
     database = DatabaseSettings()
     setup_logging(config.logging, [database.password.get_secret_value()])
-    exchange_id = args.exchange or config.exchange.primary
     engine = make_engine(database.url())
+    repo = Repository(engine)
     try:
-        with collector_lock(engine):
-            repo = Repository(engine)
-            if args.command == "universe":
-                return asyncio.run(_universe_refresh(config, repo, exchange_id))
-            return asyncio.run(_backfill(config, repo, exchange_id, args))
+        if args.command == "status":  # read-only, so it works while the collector runs
+            return asyncio.run(_execute(args, config, repo, None))
+        with collector_lock(engine) as check_lock:
+            if abandoned := repo.close_abandoned_runs():
+                log.warning("marked %d interrupted run(s) as failed", abandoned)
+            return asyncio.run(_execute(args, config, repo, check_lock))
+    except KeyboardInterrupt:
+        log.info("stopped; saved data is kept and the next run will continue from it")
+        return 130
     except Exception:
         log.exception("%s failed", args.command)
         return 1
