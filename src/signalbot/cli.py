@@ -10,6 +10,7 @@ from collections.abc import Callable, Sequence
 from signalbot.collector.freshness import check_symbol, watchlist_is_fresh
 from signalbot.collector.gap_check import check_gaps
 from signalbot.collector.oi_archive import OpenInterestArchive
+from signalbot.collector.oi_verify import ArchiveVerifier, VerifyReport
 from signalbot.collector.open_interest import compare_sources
 from signalbot.collector.runner import DATASETS, Collector, RunReport
 from signalbot.collector.scheduler import Scheduler
@@ -79,6 +80,18 @@ def build_parser() -> argparse.ArgumentParser:
         help="also retry gaps already confirmed as unavailable",
     )
 
+    interest = commands.add_parser("oi", help="open interest archive tools")
+    actions = interest.add_subparsers(dest="action", required=True)
+    verify = actions.add_parser(
+        "verify",
+        parents=[database],
+        help="check the archive's times and save corrected readings for clear days",
+    )
+    verify.add_argument("--symbols", nargs="+", help="default: the watchlist")
+    verify.add_argument(
+        "--recheck", action="store_true", help="replace all earlier results for these coins"
+    )
+
     commands.add_parser("status", parents=[database], help="show data, gaps and freshness")
     commands.add_parser("run", parents=[database], help="keep data current until Ctrl+C")
     return parser
@@ -94,6 +107,17 @@ def _print_report(report: RunReport) -> int:
         print(f"  {label}: {error}")
     if report.oi_sources_differ:
         print("  archive and API open interest not combinable:", report.oi_sources_differ)
+    return 0 if report.status == "ok" else 1
+
+
+def _print_verification(report: VerifyReport) -> int:
+    days = ", ".join(f"{result}: {count}" for result, count in sorted(report.days.items()))
+    print(
+        f"{report.status}: {report.coins} coins; days by shift: {days or 'nothing new'}; "
+        f"{report.readings} new readings, {report.conflicts} conflicts"
+    )
+    for symbol, error in report.errors.items():
+        print(f"  {symbol}: {error}")
     return 0 if report.status == "ok" else 1
 
 
@@ -156,7 +180,7 @@ async def _status(exchange: PublicExchange, repo: Repository, config: AppConfig)
         }
         compatible = sum(result.compatible for result in comparisons.values())
         healthy &= compatible == len(comparisons)
-        print(f"Open interest archive and API: {compatible} of {len(comparisons)} combinable")
+        print(f"Verified archive and API open interest: {compatible} of {len(comparisons)} combinable")
         for label, comparison in comparisons.items():
             if not comparison.compatible:
                 print(f"  NOT COMBINABLE {label}: {comparison}")
@@ -191,6 +215,12 @@ async def _execute(
             print(f"Checked {check_gaps(repo, config.collection, exchange_id, now)} series")
             _print_gaps(repo, exchange_id)
             return 0
+
+        if args.command == "oi":
+            verifier = ArchiveVerifier(exchange, archive, repo, config)
+            return _print_verification(
+                await verifier.run(symbols=args.symbols, recheck=args.recheck)
+            )
 
         collector = Collector(exchange, repo, config, archive)
         if args.command == "run":

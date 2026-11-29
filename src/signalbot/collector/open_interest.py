@@ -20,6 +20,7 @@ from signalbot.collector.oi_archive import (
     last_expected_day,
     parse_metrics,
 )
+from signalbot.collector.oi_verify import VERIFIED_SOURCE
 from signalbot.concurrency import run_limited
 from signalbot.db.repository import Repository, Row, Series, WriteResult
 from signalbot.exchange.client import Market, OpenInterestData
@@ -163,19 +164,22 @@ class SourceComparison:
 
     @property
     def compatible(self) -> bool:
-        """Whether archive and API readings may be used as one series."""
+        """Whether verified archive and API readings may be used as one series."""
         return self.overlap >= MIN_OVERLAP and self.mismatched == 0
 
 
 def compare_sources(
     repo: Repository, exchange_id: str, symbol: str, timeframe: str, api_source: str
 ) -> SourceComparison:
-    """Compare every reading that both sources have. Values must match exactly.
+    """Compare every reading in both the verified archive series and the API.
+
+    Values must match exactly. The original archive series is never used here:
+    some of its labels are 5 minutes early.
 
     Anything that combines the two sources must check `compatible` first.
     """
     api = Series("open_interest", exchange_id, symbol, timeframe, api_source)
-    archive = replace(api, source=SOURCE)
+    archive = replace(api, source=VERIFIED_SOURCE)
     api_start, api_end, _ = repo.bounds(api)
     if api_start is None or api_end is None:
         return SourceComparison(0, 0)

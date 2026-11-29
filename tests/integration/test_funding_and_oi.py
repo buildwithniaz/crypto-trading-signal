@@ -99,7 +99,9 @@ async def test_missed_funding_is_flagged_for_review(collector, repo, exchange) -
 
 async def test_api_and_archive_are_stored_separately(collector, repo, archive) -> None:
     report = await run(collector, "open_interest")
-    assert (report.status, report.missing, report.oi_sources_differ) == ("ok", 0, [])
+    assert (report.status, report.missing) == ("ok", 0)
+    # The original archive's labels can't be trusted, so it's never combinable.
+    assert report.oi_sources_differ == [f"{BTC} 30m", f"{BTC} 1h"]
 
     # The API goes back 28 days. The archive has all 60, except the newest days.
     assert repo.bounds(API)[0] == NOW.replace(hour=13, minute=0) - 28 * DAY
@@ -107,9 +109,6 @@ async def test_api_and_archive_are_stored_separately(collector, repo, archive) -
     assert repo.bounds(ARCHIVE)[1] == datetime(2026, 2, 27, 23, tzinfo=UTC)
     # One file per day covers both 30m and 1h.
     assert len(archive.downloads) == len(set(archive.downloads)) == 59
-
-    comparison = compare_sources(repo, "binanceusdm", BTC, "1h", API.source)
-    assert comparison.compatible and comparison.overlap > 600
 
 
 async def test_repeating_oi_backfill_downloads_nothing_again(collector, archive) -> None:
@@ -119,13 +118,9 @@ async def test_repeating_oi_backfill_downloads_nothing_again(collector, archive)
     assert (report.inserted, report.revised, archive.downloads) == (0, 0, [])
 
 
-async def test_different_values_are_reported_and_kept_apart(collector, repo, archive) -> None:
+async def test_different_values_are_kept_apart(collector, repo, archive) -> None:
     archive.amount = "101"
-    report = await run(collector, "open_interest")
-    assert report.oi_sources_differ == [f"{BTC} 30m", f"{BTC} 1h"]
-    comparison = compare_sources(repo, "binanceusdm", BTC, "1h", API.source)
-    assert not comparison.compatible
-    assert comparison.mismatched == comparison.overlap
+    await run(collector, "open_interest")
     time = NOW.replace(hour=0, minute=0) - 10 * DAY
     assert repo.open_interest_values(API, time, time)[time][0] == Decimal(100)
     assert repo.open_interest_values(ARCHIVE, time, time)[time][0] == Decimal(101)

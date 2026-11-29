@@ -233,6 +233,23 @@ class PublicExchange:
                 readings[timestamp] = OpenInterestData(timestamp, amount, value)
         return [readings[timestamp] for timestamp in sorted(readings)]
 
+    async def mark_opens_5m(
+        self, symbol: str, start: datetime, end: datetime
+    ) -> dict[datetime, Decimal]:
+        """5m mark-price opens from start to end, inclusive.
+
+        Used in memory to check archive times. Never stored.
+        """
+        limit = self._page_size(start, end, TIMEFRAMES["5m"], self.capabilities.candle_page)
+        rows = await self.retrier.run(
+            f"mark prices {symbol} {start:%Y-%m-%dT%H:%M}",
+            lambda: self._api.fetch_ohlcv(
+                symbol, "5m", to_ms(start), limit, {"until": to_ms(end), "price": "mark"}
+            ),
+        )
+        opens = {from_ms(int(row[0])): to_decimal(row[1]) for row in rows}
+        return {time: price for time, price in opens.items() if start <= time <= end}
+
     async def daily_quote_volumes(
         self, market: Market, start: datetime, end: datetime
     ) -> dict[datetime, Decimal]:

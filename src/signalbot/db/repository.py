@@ -4,10 +4,10 @@ import logging
 import uuid
 from collections.abc import Sequence
 from dataclasses import dataclass
-from datetime import UTC, datetime
+from datetime import UTC, date, datetime
 from typing import Any
 
-from sqlalchemy import Engine, Table, and_, func, insert, select, update
+from sqlalchemy import Date, Engine, Table, and_, cast, delete, func, insert, select, update
 from sqlalchemy.dialects.postgresql import insert as pg_insert
 
 from signalbot.db.models import (
@@ -17,6 +17,7 @@ from signalbot.db.models import (
     FundingRate,
     Instrument,
     OpenInterest,
+    OpenInterestShiftCheck,
     SeriesCoverage,
     UniverseMember,
     UniverseSnapshot,
@@ -210,6 +211,85 @@ class Repository:
                 )
                 for row in connection.execute(query)
             ]
+
+    def shift_results(self, exchange: str, symbol: str) -> dict[date, str]:
+        table = OpenInterestShiftCheck.__table__
+        query = select(table.c.day, table.c.result).where(
+            table.c.exchange == exchange, table.c.symbol == symbol
+        )
+        with self.engine.connect() as connection:
+            return {row.day: row.result for row in connection.execute(query)}
+
+    def save_verified_open_interest(
+        self,
+        exchange: str,
+        symbol: str,
+        source: str,
+        checks: Sequence[Row],
+        rows: Sequence[Row],
+        conflicts: Sequence[datetime],
+        *,
+        replace: bool,
+    ) -> int:
+        """Save a coin's results and corrected readings in one transaction.
+
+        Afterwards, every corrected reading is on a day with a clear result.
+        Returns how many readings are new.
+        """
+        table = OpenInterest.__table__
+        results = OpenInterestShiftCheck.__table__
+        mine = and_(
+            table.c.exchange == exchange, table.c.symbol == symbol, table.c.source == source
+        )
+        count = select(func.count()).select_from(table).where(mine)
+        with self.engine.begin() as connection:
+            if replace:
+                connection.execute(delete(table).where(mine))
+                connection.execute(
+                    delete(results).where(
+                        results.c.exchange == exchange, results.c.symbol == symbol
+                    )
+                )
+            before = connection.scalar(count)
+            for check in checks:
+                values = {k: v for k, v in check.items() if k != "day"}
+                values["checked_at"] = func.now()
+                connection.execute(
+                    pg_insert(results)
+                    .values(exchange=exchange, symbol=symbol, day=check["day"], **values)
+                    .on_conflict_do_update(
+                        index_elements=list(results.primary_key.columns), set_=values
+                    )
+                )
+            for offset in range(0, len(rows), BATCH_SIZE):
+                statement = pg_insert(table).values(list(rows[offset : offset + BATCH_SIZE]))
+                connection.execute(
+                    statement.on_conflict_do_update(
+                        index_elements=list(table.primary_key.columns),
+                        set_={
+                            "amount": statement.excluded.amount,
+                            "value": statement.excluded.value,
+                            "updated_at": func.now(),
+                        },
+                        where=table.c.amount.is_distinct_from(statement.excluded.amount)
+                        | table.c.value.is_distinct_from(statement.excluded.value),
+                    )
+                )
+            if conflicts:
+                connection.execute(delete(table).where(mine, table.c.timestamp.in_(conflicts)))
+            clear_day = (
+                select(results.c.day)
+                .where(
+                    results.c.exchange == exchange,
+                    results.c.symbol == symbol,
+                    results.c.result != "unclear",
+                    results.c.day == cast(func.timezone("UTC", table.c.timestamp), Date),
+                )
+                .correlate(table)
+                .exists()
+            )
+            connection.execute(delete(table).where(mine, ~clear_day))
+            return connection.scalar(count) - before
 
     # --- instruments and watchlist ---------------------------------------
 

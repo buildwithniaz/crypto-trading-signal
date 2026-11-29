@@ -42,7 +42,7 @@ class RunReport:
     retries: int = 0
     skipped_symbols: list[str] = field(default_factory=list)
     errors: dict[str, str] = field(default_factory=dict)
-    # Open interest series whose archive and API readings can't be combined.
+    # Open interest series whose verified archive and API readings can't be combined.
     oi_sources_differ: list[str] = field(default_factory=list)
 
 
@@ -205,7 +205,7 @@ class Collector:
                 if not result.compatible:
                     report.oi_sources_differ.append(f"{market.symbol} {timeframe}")
                     log.warning(
-                        "run=%s %s %s: archive and API open interest can't be combined: %s",
+                        "run=%s %s %s: verified archive and API open interest can't be combined: %s",
                         report.run_id, market.symbol, timeframe, result,
                     )
 

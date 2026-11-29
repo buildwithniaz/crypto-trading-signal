@@ -1,11 +1,11 @@
 """Database tables. All times are UTC; market values are exact NUMERICs."""
 
 import uuid
-from datetime import datetime
+from datetime import date, datetime
 from decimal import Decimal
 from typing import Any
 
-from sqlalchemy import Boolean, DateTime, ForeignKey, Integer, Numeric, Text, Uuid, func
+from sqlalchemy import Boolean, Date, DateTime, ForeignKey, Integer, Numeric, Text, Uuid, func
 from sqlalchemy.dialects.postgresql import JSONB
 from sqlalchemy.orm import DeclarativeBase, Mapped, mapped_column
 
@@ -147,3 +147,19 @@ class SeriesCoverage(Base):
     source: Mapped[str] = mapped_column(primary_key=True)
     start: Mapped[datetime]
     updated_at: Mapped[datetime] = mapped_column(server_default=func.now())
+
+
+class OpenInterestShiftCheck(Base):
+    """How far an archive day's labels were from the real reading times."""
+
+    __tablename__ = "oi_shift_checks"
+
+    exchange: Mapped[str] = mapped_column(primary_key=True)
+    symbol: Mapped[str] = mapped_column(primary_key=True)
+    day: Mapped[date] = mapped_column(Date, primary_key=True)
+    result: Mapped[str]  # "0", "5m" or "unclear"; unclear days are never used
+    reason: Mapped[str]
+    readings: Mapped[int]
+    error_bp: Mapped[Decimal | None]
+    separation: Mapped[Decimal | None]
+    checked_at: Mapped[datetime] = mapped_column(server_default=func.now())
