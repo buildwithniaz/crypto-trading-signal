@@ -19,8 +19,8 @@ Read this first when resuming, then the approved plan in
 | 0. Branch, approval and starting tests | Done: 291 tests passed, 0 skipped (3 opt-in live tests not run) |
 | 1. OI access, live check and enforcement tests | Done (details below) |
 | 2. Features, readers, holdout guard and look-ahead tests | Done (details below) |
-| 3. Regime filter | **Next** |
-| 4. Setup A, end to end | Not started |
+| 3. Regime filter | Done (details below) |
+| 4. Setup A, end to end | **Next** |
 | 5. Backtester and costs | Not started |
 | 6. Metrics, trial log and report, including trades per week | Not started |
 | 7. Setups B and C | Not started |
@@ -85,6 +85,32 @@ Read this first when resuming, then the approved plan in
 - **Real data before the holdout (BTC, TAO and EVAA), with no returns calculated:**
   about 0.4 seconds per coin. TAO funding is unavailable from 04:15 to 12:00 UTC
   around the June gap, as intended.
+
+### Step 3: regime filter (30 November 2026)
+
+**Built**
+- **`regime/classifier.py`:** `classify(coin_4h, btc_4h, times, ...)` gives `regime`,
+  `btc_regime` and `longs_blocked` for each time, using the latest completed 4h bar.
+  A missing 4h bar means unknown. An older regime is never used instead.
+- **Order:** unknown, chaos, trends, then range. BTC being unknown or in chaos
+  applies to every coin. Otherwise, each coin keeps its own regime.
+- **Volatility limit:** at least 513 of the previous 540 4h bars must have data
+  (the plan didn't set a minimum).
+- **Setting:** `[regime] block_alt_longs_in_btc_downtrend`, on by default.
+
+**Checked**
+- Every limit, the order of the rules, the exact time a regime changes, and
+  look-ahead using both coins' data.
+- **Real data before the holdout, with no returns calculated.** The regime is known
+  from 2025-03-09 (100 days after the data starts), or 2026-01-11 for EVAA:
+
+| Coin | Chaos | Trend-up | Trend-down | Range |
+|---|---|---|---|---|
+| BTC | 5.0% | 28.9% | 26.9% | 39.2% |
+| ETH | 5.7% | 28.8% | 26.5% | 39.0% |
+| SOL | 6.5% | 24.2% | 30.6% | 38.7% |
+| TAO | 7.0% | 19.0% | 37.9% | 36.2% |
+| EVAA | 14.3% | 10.1% | 46.7% | 29.0% |
 
 ## Open issues
 

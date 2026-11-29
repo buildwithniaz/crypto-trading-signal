@@ -64,6 +64,10 @@ stable_bases = [
 day = 2026-10-15
 reason = "wrong amounts on many coins from about 10:55 to 12:30 UTC, then zero or missing readings"
 
+[regime]
+# Many altcoin longs are really one bet on BTC. Never change this using results.
+block_alt_longs_in_btc_downtrend = true
+
 [logging]
 level = "INFO"
 file = "logs/signalbot.log"

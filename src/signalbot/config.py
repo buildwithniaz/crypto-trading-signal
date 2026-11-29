@@ -90,6 +90,10 @@ class OpenInterestConfig(_Section):
     excluded_days: list[ExcludedDay]
 
 
+class RegimeConfig(_Section):
+    block_alt_longs_in_btc_downtrend: bool
+
+
 class LoggingConfig(_Section):
     level: Literal["DEBUG", "INFO", "WARNING", "ERROR"] = "INFO"
     file: Path = Path("logs/signalbot.log")
@@ -104,6 +108,7 @@ class AppConfig(_Section):
     freshness: FreshnessConfig
     universe: UniverseConfig
     open_interest: OpenInterestConfig
+    regime: RegimeConfig
     logging: LoggingConfig
 
 
