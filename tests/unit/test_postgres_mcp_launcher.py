@@ -24,6 +24,7 @@ def test_no_other_secrets_or_database_settings_are_passed_on() -> None:
             "PATH": "x",
             "POSTGRES_PASSWORD": "owner",
             "PGPASSWORD": "owner",
+            "RESEARCH_DB_PASSWORD": "research",
             "PGOPTIONS": "-c x=y",
             "TELEGRAM_BOT_TOKEN": "token",
             "DATABASE_URI": "postgresql://crypto:owner@host/db",

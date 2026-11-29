@@ -18,7 +18,7 @@ TOOL = ROOT / "tools" / "postgres-mcp"
 VERSION = "0.3.0"
 ROLE = "signalbot_readonly"
 # Set by mistake or by another tool, these could change which database is used.
-BLOCKED_PREFIXES = ("POSTGRES_", "PG", "TELEGRAM_", "DATABASE_", "OPENAI_")
+BLOCKED_PREFIXES = ("POSTGRES_", "PG", "RESEARCH_", "TELEGRAM_", "DATABASE_", "OPENAI_")
 
 
 def read_env(path: Path) -> dict[str, str]:

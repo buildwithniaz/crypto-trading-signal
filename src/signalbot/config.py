@@ -135,6 +135,36 @@ class DatabaseSettings(BaseSettings):
         )
 
 
+class ResearchDatabaseSettings(BaseSettings):
+    """Login for features, the scanner and backtests. Can't read original OI.
+
+    Deliberately separate from the owner's settings: it never falls back to them.
+    """
+
+    model_config = SettingsConfigDict(
+        env_prefix="RESEARCH_DB_",
+        env_file=PROJECT_ROOT / ".env",
+        env_file_encoding="utf-8",
+        extra="ignore",
+    )
+
+    host: str = "127.0.0.1"
+    port: int = 5432
+    db: str = "crypto_signals"
+    user: str = "signalbot_research"
+    password: SecretStr = Field(min_length=1)
+
+    def url(self) -> URL:
+        return URL.create(
+            "postgresql+psycopg",
+            username=self.user,
+            password=self.password.get_secret_value(),
+            host=self.host,
+            port=self.port,
+            database=self.db,
+        )
+
+
 def load_config(path: Path = DEFAULT_CONFIG) -> AppConfig:
     with path.open("rb") as handle:
         return AppConfig.model_validate(tomllib.load(handle))
