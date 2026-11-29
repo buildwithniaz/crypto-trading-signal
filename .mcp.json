@@ -1,6 +1,6 @@
 {
   "mcpServers": {
-    "context7": { "command": "npx", "args": ["-y", "@upstash/context7-mcp"] },
-    "ccxt": { "command": "npx", "args": ["-y", "ccxt-mcp"] }
+    "context7": { "command": "npx", "args": ["-y", "@upstash/context7-mcp@4.9.1"] },
+    "ccxt": { "command": "npx", "args": ["-y", "ccxt-mcp@0.1.3"] }
   }
 }
