@@ -1,0 +1,39 @@
+[project]
+name = "signalbot"
+version = "0.1.0"
+description = "Signal-only crypto research assistant (no live trading)"
+requires-python = ">=3.12,<3.13"
+dependencies = [
+    "alembic>=1.20.1",
+    "ccxt>=4.5.94",
+    "httpx>=0.29.0",
+    "pandas>=3.1.1",
+    "psycopg[binary]>=3.3.9",
+    "pydantic>=2.14.4",
+    "pydantic-settings>=2.16.3",
+    "sqlalchemy>=2.1.9",
+    "tzdata>=2026.6",
+]
+
+[project.scripts]
+signalbot = "signalbot.cli:main"
+
+[build-system]
+requires = ["uv_build>=0.13.9,<0.14.0"]
+build-backend = "uv_build"
+
+[tool.pytest.ini_options]
+testpaths = ["tests"]
+addopts = "-ra --strict-markers -m 'not live'"
+asyncio_mode = "auto"
+asyncio_default_fixture_loop_scope = "function"
+markers = [
+    "integration: needs the TimescaleDB container (uses a separate test database)",
+    "live: calls public exchange APIs; opt in with -m live",
+]
+
+[dependency-groups]
+dev = [
+    "pytest>=9.2.0",
+    "pytest-asyncio>=1.5.0",
+]

@@ -1,0 +1,61 @@
+# Non-secret settings. Database credentials live in .env.
+# There are deliberately no exchange API key settings: public data only.
+
+[exchange]
+# binanceusdm = Binance USDT-margined perpetuals. Avoids the coin-margined host
+# (dapi.binance.com) that ccxt's "binance" class also needs.
+primary = "binanceusdm"
+# Never used automatically. Select one explicitly with --exchange; its rows are
+# stored under its own name and never mixed into the primary's series.
+fallbacks = ["bybit", "okx"]
+
+[collection]
+# 15m: entry timing. 4h is not fetched; it is built from 1h candles in Phase 2.
+timeframes = ["15m", "30m", "1h"]
+open_interest_timeframes = ["30m", "1h"]
+history_days = 730
+# A candle is saved only once exchange time >= its close + this delay.
+close_delay_seconds = 10
+# Closed candles fetched again on each update, to pick up exchange revisions.
+refetch_candles = 3
+symbol_concurrency = 4
+archive_concurrency = 8
+# Empty answers needed, on separate runs, before a gap is called unavailable.
+gap_attempts_before_unavailable = 3
+
+[retry]
+max_attempts = 5
+base_delay_seconds = 1.0
+max_delay_seconds = 60.0
+rate_limit_delay_seconds = 30.0
+
+[freshness]
+# Older than this = stale = no signal.
+candle_max_lag_intervals = 1
+candle_grace_seconds = 120
+funding_max_age_hours = 9
+open_interest_max_lag_intervals = 2
+
+[universe]
+size = 20
+always_include = ["TAO", "SOL", "LINK", "SUI"]
+min_listing_age_days = 90
+volume_lookback_days = 30
+refresh_time_utc = "00:15"
+# SILVER/USDT is disabled until its exact instrument is verified. No substitutes.
+excluded_bases = ["SILVER", "XAG"]
+# Matched by base asset, never by price: a stablecoin can lose its peg.
+# Includes fiat- and gold-backed tokens.
+stable_bases = [
+    "USDT", "USDC", "BUSD", "TUSD", "FDUSD", "DAI", "USDP", "USDD", "USDE",
+    "USDS", "USD1", "PYUSD", "GUSD", "LUSD", "FRAX", "USTC", "SUSD", "CRVUSD",
+    "GHO", "RLUSD", "USDG", "USDF", "USDX", "USDY", "USD0", "USDTB", "BFUSD",
+    "XUSD", "U", "EUR", "EURC", "EURT", "EURI", "EURS", "AEUR", "GBP", "JPYC",
+    "XSGD", "BIDR", "IDRT", "TRYB", "PAXG", "XAUT",
+]
+
+[logging]
+level = "INFO"
+file = "logs/signalbot.log"
+max_bytes = 10000000
+backup_count = 5

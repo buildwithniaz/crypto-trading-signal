@@ -1,0 +1,128 @@
+"""Validated configuration: TOML for settings, .env for secrets."""
+
+import tomllib
+from datetime import time
+from pathlib import Path
+from typing import Literal
+
+from pydantic import BaseModel, ConfigDict, Field, SecretStr, field_validator, model_validator
+from pydantic_settings import BaseSettings, SettingsConfigDict
+from sqlalchemy import URL
+
+PROJECT_ROOT = Path(__file__).resolve().parents[2]
+DEFAULT_CONFIG = PROJECT_ROOT / "config" / "settings.toml"
+
+ExchangeId = Literal["binanceusdm", "bybit", "okx"]
+Timeframe = Literal["15m", "30m", "1h"]
+OpenInterestTimeframe = Literal["30m", "1h"]
+
+
+class _Section(BaseModel):
+    # Unknown keys are errors, so a typo (or an API key) cannot slip in unnoticed.
+    model_config = ConfigDict(extra="forbid", frozen=True)
+
+
+class ExchangeConfig(_Section):
+    primary: ExchangeId
+    fallbacks: list[ExchangeId] = []
+
+    @model_validator(mode="after")
+    def _primary_not_in_fallbacks(self) -> "ExchangeConfig":
+        if self.primary in self.fallbacks:
+            raise ValueError("the primary exchange must not also be a fallback")
+        return self
+
+
+class CollectionConfig(_Section):
+    timeframes: list[Timeframe] = Field(min_length=1)
+    open_interest_timeframes: list[OpenInterestTimeframe] = Field(min_length=1)
+    history_days: int = Field(gt=0)
+    close_delay_seconds: int = Field(ge=0)
+    refetch_candles: int = Field(ge=1)
+    symbol_concurrency: int = Field(ge=1, le=16)
+    archive_concurrency: int = Field(ge=1, le=32)
+    gap_attempts_before_unavailable: int = Field(ge=2)
+
+
+class RetryConfig(_Section):
+    max_attempts: int = Field(ge=1)
+    base_delay_seconds: float = Field(gt=0)
+    max_delay_seconds: float = Field(gt=0)
+    rate_limit_delay_seconds: float = Field(gt=0)
+
+
+class FreshnessConfig(_Section):
+    candle_max_lag_intervals: int = Field(ge=0)
+    candle_grace_seconds: int = Field(ge=0)
+    funding_max_age_hours: int = Field(gt=0)
+    open_interest_max_lag_intervals: int = Field(ge=1)
+
+
+class UniverseConfig(_Section):
+    size: int = Field(gt=0)
+    always_include: list[str]
+    min_listing_age_days: int = Field(ge=0)
+    volume_lookback_days: int = Field(gt=0)
+    refresh_time_utc: time
+    excluded_bases: list[str]
+    stable_bases: list[str]
+
+    @field_validator("always_include", "excluded_bases", "stable_bases")
+    @classmethod
+    def _normalise(cls, value: list[str]) -> list[str]:
+        return list(dict.fromkeys(item.strip().upper() for item in value))
+
+    @model_validator(mode="after")
+    def _no_contradictions(self) -> "UniverseConfig":
+        clash = set(self.always_include) & (set(self.excluded_bases) | set(self.stable_bases))
+        if clash:
+            raise ValueError(f"always_include contains excluded assets: {sorted(clash)}")
+        return self
+
+
+class LoggingConfig(_Section):
+    level: Literal["DEBUG", "INFO", "WARNING", "ERROR"] = "INFO"
+    file: Path = Path("logs/signalbot.log")
+    max_bytes: int = Field(default=10_000_000, gt=0)
+    backup_count: int = Field(default=5, ge=0)
+
+
+class AppConfig(_Section):
+    exchange: ExchangeConfig
+    collection: CollectionConfig
+    retry: RetryConfig
+    freshness: FreshnessConfig
+    universe: UniverseConfig
+    logging: LoggingConfig
+
+
+class DatabaseSettings(BaseSettings):
+    """Database credentials from the environment or .env."""
+
+    model_config = SettingsConfigDict(
+        env_prefix="POSTGRES_",
+        env_file=PROJECT_ROOT / ".env",
+        env_file_encoding="utf-8",
+        extra="ignore",
+    )
+
+    host: str = "localhost"
+    port: int = 5432
+    db: str = "crypto_signals"
+    user: str = "crypto"
+    password: SecretStr = Field(min_length=1)
+
+    def url(self, database: str | None = None) -> URL:
+        return URL.create(
+            "postgresql+psycopg",
+            username=self.user,
+            password=self.password.get_secret_value(),
+            host=self.host,
+            port=self.port,
+            database=database or self.db,
+        )
+
+
+def load_config(path: Path = DEFAULT_CONFIG) -> AppConfig:
+    with path.open("rb") as handle:
+        return AppConfig.model_validate(tomllib.load(handle))
