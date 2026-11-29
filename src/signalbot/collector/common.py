@@ -47,12 +47,19 @@ class SeriesResult:
     unavailable: int = 0
 
 
-def expected_start(job: Job, series: Series, step: timedelta) -> datetime:
-    """First expected reading: never before the coin was listed."""
+def expected_start(
+    job: Job, series: Series, step: timedelta, *, available: timedelta | None = None
+) -> datetime:
+    """First expected reading: never before the coin was listed.
+
+    available is how far back the source goes, if it has a limit.
+    """
     existing = job.repo.coverage_start(series)
     if existing is not None and job.history_start is None:
         return existing
     start = job.history_start or job.now - timedelta(days=job.config.history_days)
+    if available is not None:
+        start = max(start, job.now - available)
     listed_at = job.repo.listed_at(series.exchange, series.symbol)
     if listed_at is not None:
         start = max(start, listed_at)

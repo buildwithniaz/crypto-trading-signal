@@ -8,6 +8,13 @@ from datetime import datetime, timedelta
 
 from signalbot.collector.candles import sync_candles
 from signalbot.collector.common import Job, SeriesResult, Totals
+from signalbot.collector.funding import sync_funding
+from signalbot.collector.oi_archive import OpenInterestArchive
+from signalbot.collector.open_interest import (
+    compare_sources,
+    sync_archive,
+    sync_open_interest,
+)
 from signalbot.concurrency import run_limited
 from signalbot.config import AppConfig
 from signalbot.db.repository import Repository
@@ -15,6 +22,8 @@ from signalbot.exchange.client import Market, PublicExchange
 from signalbot.universe.selector import is_eligible, save_markets
 
 log = logging.getLogger(__name__)
+
+DATASETS = ("candles", "funding", "open_interest")
 
 
 class CollectionError(RuntimeError):
@@ -33,6 +42,8 @@ class RunReport:
     retries: int = 0
     skipped_symbols: list[str] = field(default_factory=list)
     errors: dict[str, str] = field(default_factory=dict)
+    # Open interest series whose archive and API readings can't be combined.
+    oi_sources_differ: list[str] = field(default_factory=list)
 
 
 @dataclass(frozen=True)
@@ -42,8 +53,15 @@ class _Task:
 
 
 class Collector:
-    def __init__(self, exchange: PublicExchange, repo: Repository, config: AppConfig) -> None:
+    def __init__(
+        self,
+        exchange: PublicExchange,
+        repo: Repository,
+        config: AppConfig,
+        archive: OpenInterestArchive | None = None,
+    ) -> None:
         self.exchange = exchange
+        self.archive = archive
         self.repo = repo
         self.config = config
 
@@ -54,7 +72,7 @@ class Collector:
         full: bool,
         days: int | None = None,
         symbols: Sequence[str] | None = None,
-        datasets: Sequence[str] = ("candles",),
+        datasets: Sequence[str] = DATASETS,
         retry_unavailable: bool = False,
     ) -> RunReport:
         report = RunReport(self.repo.start_run(command, self.exchange.id))
@@ -85,6 +103,8 @@ class Collector:
                 else:
                     report.missing += result.missing
                     report.unavailable += result.unavailable
+            if full and "open_interest" in datasets:
+                self._compare_sources(targets, report)
             if not report.errors:
                 report.status = "ok"
             else:
@@ -145,7 +165,47 @@ class Collector:
                     )
                     for timeframe in self.config.collection.timeframes
                 ]
+            if "funding" in datasets:
+                tasks.append(_Task(f"funding {symbol}", lambda s=symbol: sync_funding(job, s)))
+            if "open_interest" in datasets:
+                timeframes = self._oi_timeframes()
+                tasks += [
+                    _Task(
+                        f"open_interest {symbol} {timeframe}",
+                        lambda s=symbol, t=timeframe: sync_open_interest(job, s, t),
+                    )
+                    for timeframe in timeframes
+                ]
+                if job.full and self._uses_archive():
+                    tasks.append(
+                        _Task(
+                            f"open_interest archive {symbol}",
+                            lambda m=market, t=timeframes: sync_archive(job, self.archive, m, t),
+                        )
+                    )
         return tasks
+
+    def _oi_timeframes(self) -> list[str]:
+        available = self.exchange.capabilities.oi_timeframes
+        return [t for t in self.config.collection.open_interest_timeframes if t in available]
+
+    def _uses_archive(self) -> bool:
+        return self.archive is not None and self.exchange.capabilities.has_oi_archive
+
+    def _compare_sources(self, targets: Sequence[Market], report: RunReport) -> None:
+        if not self._uses_archive():
+            return
+        for market in targets:
+            for timeframe in self._oi_timeframes():
+                result = compare_sources(
+                    self.repo, self.exchange.id, market.symbol, timeframe, self.exchange.source
+                )
+                if not result.compatible:
+                    report.oi_sources_differ.append(f"{market.symbol} {timeframe}")
+                    log.warning(
+                        "run=%s %s %s: archive and API open interest can't be combined: %s",
+                        report.run_id, market.symbol, timeframe, result,
+                    )
 
     @staticmethod
     def _logged(report: RunReport) -> Callable[[_Task], Awaitable[SeriesResult]]:

@@ -6,7 +6,8 @@ import logging
 import sys
 from collections.abc import Sequence
 
-from signalbot.collector.runner import Collector, RunReport
+from signalbot.collector.oi_archive import OpenInterestArchive
+from signalbot.collector.runner import DATASETS, Collector, RunReport
 from signalbot.config import AppConfig, DatabaseSettings, load_config
 from signalbot.db.repository import Repository
 from signalbot.db.session import collector_lock, make_engine
@@ -41,6 +42,9 @@ def build_parser() -> argparse.ArgumentParser:
     backfill.add_argument(
         "--symbols", nargs="+", help="for example BTC/USDT:USDT (default: the watchlist)"
     )
+    backfill.add_argument(
+        "--datasets", nargs="+", choices=DATASETS, default=DATASETS, help="default: all"
+    )
     return parser
 
 
@@ -52,18 +56,24 @@ def _print_report(report: RunReport) -> int:
     )
     for label, error in report.errors.items():
         print(f"  {label}: {error}")
+    if report.oi_sources_differ:
+        print("  archive and API open interest not combinable:", report.oi_sources_differ)
     return 0 if report.status == "ok" else 1
 
 
 async def _backfill(
     config: AppConfig, repo: Repository, exchange_id: str, args: argparse.Namespace
 ) -> int:
-    async with PublicExchange(exchange_id, config.retry) as exchange:
-        report = await Collector(exchange, repo, config).run(
+    async with (
+        PublicExchange(exchange_id, config.retry) as exchange,
+        OpenInterestArchive(config.retry, config.collection.archive_concurrency) as archive,
+    ):
+        report = await Collector(exchange, repo, config, archive).run(
             "backfill",
             full=True,
             days=args.days or config.collection.history_days,
             symbols=args.symbols,
+            datasets=args.datasets,
         )
     return _print_report(report)
 
