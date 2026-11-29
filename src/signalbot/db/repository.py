@@ -17,6 +17,7 @@ from signalbot.db.models import (
     FundingRate,
     Instrument,
     OpenInterest,
+    SeriesCoverage,
     UniverseMember,
     UniverseSnapshot,
 )
@@ -159,6 +160,56 @@ class Repository:
         )
         with self.engine.connect() as connection:
             return {row.timestamp: (row.amount, row.value) for row in connection.execute(query)}
+
+    def coverage_start(self, series: Series) -> datetime | None:
+        table = SeriesCoverage.__table__
+        query = select(table.c.start).where(
+            table.c.dataset == series.dataset,
+            table.c.exchange == series.exchange,
+            table.c.symbol == series.symbol,
+            table.c.timeframe == series.timeframe,
+            table.c.source == series.source,
+        )
+        with self.engine.connect() as connection:
+            return connection.scalar(query)
+
+    def extend_coverage(self, series: Series, start: datetime) -> datetime:
+        """Move the expected start earlier if needed. Returns the start in use."""
+        table = SeriesCoverage.__table__
+        statement = pg_insert(table).values(
+            dataset=series.dataset,
+            exchange=series.exchange,
+            symbol=series.symbol,
+            timeframe=series.timeframe,
+            source=series.source,
+            start=start,
+        )
+        with self.engine.begin() as connection:
+            return connection.scalar(
+                statement.on_conflict_do_update(
+                    index_elements=list(table.primary_key.columns),
+                    set_={
+                        "start": func.least(table.c.start, statement.excluded.start),
+                        "updated_at": func.now(),
+                    },
+                ).returning(table.c.start)
+            )
+
+    def covered_series(self, exchange: str) -> list[tuple[Series, datetime]]:
+        table = SeriesCoverage.__table__
+        query = (
+            select(table)
+            .where(table.c.exchange == exchange)
+            .order_by(table.c.dataset, table.c.symbol, table.c.timeframe, table.c.source)
+        )
+        with self.engine.connect() as connection:
+            return [
+                (
+                    Series(row.dataset, row.exchange, row.symbol, row.timeframe, row.source),
+                    row.start,
+                )
+                for row in connection.execute(query)
+            ]
 
     # --- instruments and watchlist ---------------------------------------
 

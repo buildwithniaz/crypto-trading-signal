@@ -133,3 +133,17 @@ class DataGap(Base):
     last_attempt_run: Mapped[uuid.UUID | None] = mapped_column(Uuid)
     created_at: Mapped[datetime] = mapped_column(server_default=func.now())
     updated_at: Mapped[datetime] = mapped_column(server_default=func.now())
+
+
+class SeriesCoverage(Base):
+    """Where a series' expected history starts. Only ever moves earlier."""
+
+    __tablename__ = "series_coverage"
+
+    dataset: Mapped[str] = mapped_column(primary_key=True)
+    exchange: Mapped[str] = mapped_column(primary_key=True)
+    symbol: Mapped[str] = mapped_column(primary_key=True)
+    timeframe: Mapped[str] = mapped_column(primary_key=True)
+    source: Mapped[str] = mapped_column(primary_key=True)
+    start: Mapped[datetime]
+    updated_at: Mapped[datetime] = mapped_column(server_default=func.now())
