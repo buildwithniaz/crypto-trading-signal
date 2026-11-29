@@ -2,9 +2,9 @@
 
 import logging
 import uuid
-from collections.abc import Sequence
+from collections.abc import Mapping, Sequence
 from dataclasses import dataclass
-from datetime import UTC, date, datetime
+from datetime import UTC, date, datetime, timedelta
 from typing import Any
 
 from sqlalchemy import Date, Engine, Table, and_, cast, delete, func, insert, select, update
@@ -17,6 +17,7 @@ from signalbot.db.models import (
     FundingRate,
     Instrument,
     OpenInterest,
+    OpenInterestExcludedDay,
     OpenInterestShiftCheck,
     SeriesCoverage,
     UniverseMember,
@@ -211,6 +212,64 @@ class Repository:
                 )
                 for row in connection.execute(query)
             ]
+
+    def open_interest_amounts(self, series: Series) -> list[tuple[datetime, Any]]:
+        table = OpenInterest.__table__
+        query = (
+            select(table.c.timestamp, table.c.amount)
+            .where(*series.filters(), table.c.amount.is_not(None))
+            .order_by(table.c.timestamp)
+        )
+        with self.engine.connect() as connection:
+            return [(row.timestamp, row.amount) for row in connection.execute(query)]
+
+    def checked_symbols(self, exchange: str) -> list[str]:
+        table = OpenInterestShiftCheck.__table__
+        query = (
+            select(table.c.symbol)
+            .where(table.c.exchange == exchange)
+            .distinct()
+            .order_by(table.c.symbol)
+        )
+        with self.engine.connect() as connection:
+            return list(connection.scalars(query))
+
+    def excluded_days(self, exchange: str) -> dict[date, str]:
+        table = OpenInterestExcludedDay.__table__
+        query = select(table.c.day, table.c.reason).where(table.c.exchange == exchange)
+        with self.engine.connect() as connection:
+            return {row.day: row.reason for row in connection.execute(query)}
+
+    def exclude_days(self, exchange: str, source: str, days: Mapping[date, str]) -> int:
+        """Permanently exclude days for every coin, in one transaction.
+
+        Also removes the next 00:00 reading, which may come from an excluded
+        day's 23:55 label. Returns how many verified readings were removed.
+        """
+        table = OpenInterest.__table__
+        results = OpenInterestShiftCheck.__table__
+        removed = 0
+        with self.engine.begin() as connection:
+            for day, reason in days.items():
+                connection.execute(
+                    pg_insert(OpenInterestExcludedDay)
+                    .values(exchange=exchange, day=day, reason=reason)
+                    .on_conflict_do_nothing()
+                )
+                connection.execute(
+                    update(results)
+                    .where(results.c.exchange == exchange, results.c.day == day)
+                    .values(result="unclear", reason=f"excluded: {reason}")
+                )
+                start = datetime(day.year, day.month, day.day, tzinfo=UTC)
+                removed += connection.execute(
+                    delete(table).where(
+                        table.c.exchange == exchange,
+                        table.c.source == source,
+                        table.c.timestamp.between(start, start + timedelta(days=1)),
+                    )
+                ).rowcount
+        return removed
 
     def shift_results(self, exchange: str, symbol: str) -> dict[date, str]:
         table = OpenInterestShiftCheck.__table__

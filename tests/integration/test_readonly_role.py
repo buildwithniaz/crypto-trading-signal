@@ -68,7 +68,7 @@ def test_can_read_every_table_including_hypertables(reader: psycopg.Connection) 
     tables = reader.execute(
         "SELECT tablename FROM pg_tables WHERE schemaname = 'public'"
     ).fetchall()
-    assert len(tables) == 11
+    assert len(tables) == 12
     for (table,) in tables:
         reader.execute(sql.SQL("SELECT count(*) FROM {}").format(sql.Identifier(table)))
 

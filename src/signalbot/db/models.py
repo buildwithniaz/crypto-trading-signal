@@ -149,6 +149,17 @@ class SeriesCoverage(Base):
     updated_at: Mapped[datetime] = mapped_column(server_default=func.now())
 
 
+class OpenInterestExcludedDay(Base):
+    """Never used for verified open interest, for any coin. Rows are never removed."""
+
+    __tablename__ = "oi_excluded_days"
+
+    exchange: Mapped[str] = mapped_column(primary_key=True)
+    day: Mapped[date] = mapped_column(Date, primary_key=True)
+    reason: Mapped[str]
+    created_at: Mapped[datetime] = mapped_column(server_default=func.now())
+
+
 class OpenInterestShiftCheck(Base):
     """How far an archive day's labels were from the real reading times."""
 

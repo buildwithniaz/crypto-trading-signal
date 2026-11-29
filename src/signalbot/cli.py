@@ -116,6 +116,8 @@ def _print_verification(report: VerifyReport) -> int:
         f"{report.status}: {report.coins} coins; days by shift: {days or 'nothing new'}; "
         f"{report.readings} new readings, {report.conflicts} conflicts"
     )
+    for day, reason in report.excluded.items():
+        print(f"  now excluded for every coin: {day}: {reason}")
     for symbol, error in report.errors.items():
         print(f"  {symbol}: {error}")
     return 0 if report.status == "ok" else 1

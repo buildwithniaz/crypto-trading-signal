@@ -4,6 +4,9 @@ Binance's archive labels have changed between matching the API and being 5
 minutes early, which would leak future data. Each reading's value / amount is
 the mark price when it was taken, so 5m mark prices show its real time.
 
+That price can't show whether the amount is right, so oi_quality.py adds checks
+for wrong values and for jumps that affect many coins at once.
+
 The 5m prices stay in memory and are never written to the database or disk.
 The original archive readings are never changed.
 """
@@ -24,12 +27,18 @@ from signalbot.collector.oi_archive import (
     last_expected_day,
     parse_metrics,
 )
+from signalbot.collector.oi_quality import (
+    reversing_jumps,
+    shared_jump_days,
+    value_matches_price,
+)
 from signalbot.concurrency import run_limited
 from signalbot.config import AppConfig
 from signalbot.db.repository import Repository, Row, Series
 from signalbot.exchange.client import (
     InvalidData,
     Market,
+    MarkPrice,
     OpenInterestData,
     PublicExchange,
 )
@@ -70,13 +79,13 @@ class DayCheck:
 
 def _errors(
     prices: Mapping[datetime, Decimal],
-    opens: Mapping[datetime, Decimal],
+    marks: Mapping[datetime, MarkPrice],
     labels: Sequence[datetime],
 ) -> dict[int, float]:
     """Median price error in bp for each shift, using the same readings for all."""
     return {
         shift: median(
-            float(abs(prices[label] - opens[label + shift * M5]) / prices[label]) * 10_000
+            float(abs(prices[label] - marks[label + shift * M5].open) / prices[label]) * 10_000
             for label in labels
         )
         for shift in CANDIDATES
@@ -91,24 +100,29 @@ def _separation(errors: Mapping[int, float], chosen: int) -> float:
     return min(other / max(errors[chosen], 1e-6), 1e6)
 
 
-def classify_day(
-    day: datetime, readings: Sequence[OpenInterestData], opens: Mapping[datetime, Decimal]
-) -> DayCheck:
-    """Any doubt gives "unclear"."""
-    prices = {
+def usable_prices(
+    readings: Sequence[OpenInterestData], marks: Mapping[datetime, MarkPrice]
+) -> dict[datetime, Decimal]:
+    """Each reading's price, if there are mark prices to check it with."""
+    return {
         reading.timestamp: reading.value / reading.amount
         for reading in readings
-        if reading.amount and reading.value
+        if reading.amount
+        and reading.value
+        and all(reading.timestamp + shift * M5 in marks for shift in CANDIDATES)
     }
-    labels = sorted(
-        label
-        for label in prices
-        if all(label + shift * M5 in opens for shift in CANDIDATES)
-    )
+
+
+def classify_day(
+    day: datetime, readings: Sequence[OpenInterestData], marks: Mapping[datetime, MarkPrice]
+) -> DayCheck:
+    """Any doubt gives "unclear"."""
+    prices = usable_prices(readings, marks)
+    labels = sorted(prices)
     if len(labels) < MIN_READINGS:
         return DayCheck(day.date(), "unclear", "too few readings", len(labels))
 
-    errors = _errors(prices, opens, labels)
+    errors = _errors(prices, marks, labels)
     chosen = min(CANDIDATES, key=lambda shift: errors[shift])
     separation = _separation(errors, chosen)
 
@@ -129,16 +143,22 @@ def classify_day(
         part = [label for label in labels if start <= label.hour < start + BLOCK_HOURS]
         if len(part) < MIN_BLOCK_READINGS:
             return unclear(f"too few readings from {start:02d}:00")
-        if _separation(_errors(prices, opens, part), chosen) < BLOCK_SEPARATION:
+        if _separation(_errors(prices, marks, part), chosen) < BLOCK_SEPARATION:
             return unclear(f"not clear for the 4 hours from {start:02d}:00")
     for hour in range(24):
         part = [label for label in labels if label.hour == hour]
         if len(part) < MIN_HOUR_READINGS:
             continue
-        hour_errors = _errors(prices, opens, part)
+        hour_errors = _errors(prices, marks, part)
         best = min(hour_errors.values())
         if hour_errors[chosen] > max(best * HOUR_CONTRADICTION, 0.01):
             return unclear(f"different shift in the hour from {hour:02d}:00")
+
+    # Medians can hide single bad values, so check every reading. One failure
+    # puts the rest of the day's data in doubt.
+    for label in labels:
+        if not value_matches_price(prices[label], label + chosen * M5, marks):
+            return unclear(f"value doesn't match the price at {label:%H:%M}")
 
     return DayCheck(
         day.date(), RESULTS[chosen], "clear", len(labels), errors[chosen], separation
@@ -153,6 +173,8 @@ class VerifyReport:
     days: Counter[str] = field(default_factory=Counter)
     readings: int = 0
     conflicts: int = 0
+    # Days newly excluded by the cross-coin check.
+    excluded: dict[str, str] = field(default_factory=dict)
     errors: dict[str, str] = field(default_factory=dict)
 
 
@@ -171,6 +193,7 @@ class ArchiveVerifier:
         self.repo = repo
         self.config = config
         self.timeframes = config.collection.open_interest_timeframes
+        self._excluded: dict[date, str] = {}
 
     async def run(
         self, *, symbols: Sequence[str] | None = None, recheck: bool = False
@@ -181,6 +204,11 @@ class ArchiveVerifier:
             markets = {market.symbol: market for market in await self.exchange.markets()}
             wanted = list(symbols or self.repo.all_members(self.exchange.id))
             report.coins = len(wanted)
+            # Do this first, so it still happens if a coin fails later.
+            self._excluded = self.repo.excluded_days(self.exchange.id) | {
+                item.day: item.reason for item in self.config.open_interest.excluded_days
+            }
+            self._exclude(self._excluded)
             # One coin at a time, so only one coin's data is in memory.
             for number, symbol in enumerate(wanted, start=1):
                 label = f"{symbol} ({number}/{len(wanted)})"
@@ -192,6 +220,7 @@ class ArchiveVerifier:
                     # Nothing from this coin's run was saved.
                     log.error("%s failed: %s: %s", label, type(error).__name__, error)
                     report.errors[symbol] = f"{type(error).__name__}: {error}"
+            self._check_across_coins(report)
             if not report.errors:
                 report.status = "ok"
             else:
@@ -209,10 +238,34 @@ class ArchiveVerifier:
                     "days": dict(report.days),
                     "inserted": report.readings,
                     "conflicts": report.conflicts,
+                    "excluded": report.excluded,
                     "errors": report.errors,
                 },
             )
         return report
+
+    def _exclude(self, days: Mapping[date, str]) -> None:
+        removed = self.repo.exclude_days(self.exchange.id, VERIFIED_SOURCE, days)
+        if removed:
+            log.warning("removed %d verified readings on excluded days", removed)
+
+    def _check_across_coins(self, report: VerifyReport) -> None:
+        """Always uses every coin's saved readings, even if only some were checked."""
+        jumps = {
+            symbol: reversing_jumps(
+                self.repo.open_interest_amounts(
+                    Series("open_interest", self.exchange.id, symbol, "30m", VERIFIED_SOURCE)
+                )
+            )
+            for symbol in self.repo.checked_symbols(self.exchange.id)
+        }
+        found = shared_jump_days(jumps)
+        for day, reason in found.items():
+            if day not in self._excluded:
+                log.warning("excluding %s for every coin: %s", day, reason)
+                report.excluded[day.isoformat()] = reason
+        self._excluded = found | self._excluded
+        self._exclude(self._excluded)
 
     async def _verify(
         self, market: Market, now: datetime, recheck: bool, report: VerifyReport, label: str
@@ -288,6 +341,9 @@ class ArchiveVerifier:
     async def _check(
         self, market: Market, day: datetime
     ) -> tuple[DayCheck, list[tuple[datetime, OpenInterestData]]]:
+        if day.date() in self._excluded:
+            reason = f"excluded: {self._excluded[day.date()]}"
+            return DayCheck(day.date(), "unclear", reason), []
         content = await self.archive.download(market.market_id, day)
         if content is None:
             return DayCheck(day.date(), "unclear", "no archive file"), []
@@ -297,14 +353,20 @@ class ArchiveVerifier:
             log.warning("%s %s: %s", market.symbol, day.date(), error)
             return DayCheck(day.date(), "unclear", "unreadable archive file"), []
 
-        opens = await self.exchange.mark_opens_5m(
+        marks = await self.exchange.mark_prices_5m(
             market.symbol, day + min(CANDIDATES) * M5, day + DAY - M5 + max(CANDIDATES) * M5
         )
-        check = classify_day(day, readings, opens)
+        check = classify_day(day, readings, marks)
         if check.shift is None:
             return check, []
         # Only corrected times on the half hour are kept. Nothing is interpolated.
-        corrected = [(reading.timestamp + check.shift, reading) for reading in readings]
+        # So are only readings whose value could be checked.
+        checked = usable_prices(readings, marks)
+        corrected = [
+            (reading.timestamp + check.shift, reading)
+            for reading in readings
+            if reading.timestamp in checked
+        ]
         half_hour = TIMEFRAMES["30m"]
         return check, [item for item in corrected if floor_time(item[0], half_hour) == item[0]]
 

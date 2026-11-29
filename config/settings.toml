@@ -57,6 +57,13 @@ stable_bases = [
     "XSGD", "BIDR", "IDRT", "TRYB", "PAXG", "XAUT",
 ]
 
+# Permanently excluded from verified open interest, for every coin. A recheck
+# can't bring these days back. Days found by the cross-coin check are kept in
+# the database (oi_excluded_days).
+[[open_interest.excluded_days]]
+day = 2026-10-15
+reason = "wrong amounts on many coins from about 10:55 to 12:30 UTC, then zero or missing readings"
+
 [logging]
 level = "INFO"
 file = "logs/signalbot.log"

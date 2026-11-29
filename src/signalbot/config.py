@@ -1,7 +1,7 @@
 """Validated configuration: TOML for settings, .env for secrets."""
 
 import tomllib
-from datetime import time
+from datetime import date, time
 from pathlib import Path
 from typing import Literal
 
@@ -81,6 +81,15 @@ class UniverseConfig(_Section):
         return self
 
 
+class ExcludedDay(_Section):
+    day: date
+    reason: str = Field(min_length=1)
+
+
+class OpenInterestConfig(_Section):
+    excluded_days: list[ExcludedDay]
+
+
 class LoggingConfig(_Section):
     level: Literal["DEBUG", "INFO", "WARNING", "ERROR"] = "INFO"
     file: Path = Path("logs/signalbot.log")
@@ -94,6 +103,7 @@ class AppConfig(_Section):
     retry: RetryConfig
     freshness: FreshnessConfig
     universe: UniverseConfig
+    open_interest: OpenInterestConfig
     logging: LoggingConfig
 
 

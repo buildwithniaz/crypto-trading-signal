@@ -12,9 +12,9 @@ from signalbot.collector.oi_archive import SOURCE
 from signalbot.collector.oi_verify import VERIFIED_SOURCE, ArchiveVerifier
 from signalbot.collector.open_interest import compare_sources
 from signalbot.collector.runner import Collector
-from signalbot.config import load_config
+from signalbot.config import ExcludedDay, OpenInterestConfig, load_config
 from signalbot.db.repository import Repository, Series
-from signalbot.exchange.client import OpenInterestData
+from signalbot.exchange.client import MarkPrice, OpenInterestData
 
 CONFIG = load_config()
 DAY = timedelta(days=1)
@@ -47,12 +47,16 @@ class Exchange(FakeExchange):
             for t in self._times(symbol, timeframe, start, end)
         ]
 
-    async def mark_opens_5m(self, symbol, start, end):
+    async def mark_prices_5m(self, symbol, start, end):
         if self.prices_fail:
             raise ccxt.NetworkError("down")
         assert (end - start) // M5 + 1 <= self.capabilities.candle_page
         count = (end - start) // M5 + 1
-        return {start + i * M5: price(start + i * M5) for i in range(count)}
+        marks = {}
+        for time in (start + i * M5 for i in range(count)):
+            now, later = price(time), price(time + M5)
+            marks[time] = MarkPrice(now, max(now, later), min(now, later))
+        return marks
 
 
 class Archive:
@@ -214,14 +218,14 @@ async def test_failed_coin_saves_nothing_and_does_not_stop_others(
 ) -> None:
     exchange.listed[TAO] = exchange.listed[BTC]
     await collect(verifier, symbols=(BTC, TAO))
-    real = exchange.mark_opens_5m
+    real = exchange.mark_prices_5m
 
     async def fail_late(symbol, start, end):
         if symbol == BTC and start > CHANGE:
             raise ccxt.NetworkError("down")
         return await real(symbol, start, end)
 
-    exchange.mark_opens_5m = fail_late
+    exchange.mark_prices_5m = fail_late
     report = await verifier.run(symbols=[BTC, TAO])
     assert (report.status, set(report.errors)) == ("partial", {BTC})
     assert repo.shift_results("binanceusdm", BTC) == {}
@@ -247,3 +251,131 @@ async def test_needs_the_archive_to_be_collected_first(verifier) -> None:
 def test_other_exchanges_have_no_archive(repo, archive) -> None:
     with pytest.raises(ValueError, match="bybit"):
         ArchiveVerifier(Exchange("bybit"), archive, repo, CONFIG)
+
+
+# --- excluded days ----------------------------------------------------------
+
+BAD_DAY = CHANGE - 2 * DAY
+COINS = [f"{base}/USDT:USDT" for base in ("AAA", "BBB", "CCC", "DDD", "EEE")]
+
+
+def excluding(verifier: ArchiveVerifier, *days: datetime) -> ArchiveVerifier:
+    config = CONFIG.model_copy(
+        update={
+            "open_interest": OpenInterestConfig(
+                excluded_days=[ExcludedDay(day=day.date(), reason="known fault") for day in days]
+            )
+        }
+    )
+    return ArchiveVerifier(verifier.exchange, verifier.archive, verifier.repo, config)
+
+
+def days_saved(repo: Repository, symbol: str = BTC) -> set:
+    series = Series("open_interest", "binanceusdm", symbol, "30m", VERIFIED_SOURCE)
+    return {time.date() for time in saved(repo, series)}
+
+
+async def test_excluding_a_day_removes_saved_readings_for_every_coin(
+    verifier, repo, exchange, archive
+) -> None:
+    exchange.listed[TAO] = exchange.listed[BTC]
+    await collect(verifier, symbols=(BTC, TAO))
+    await verifier.run(symbols=[BTC, TAO])
+    before, raw = saved(repo), original(repo)
+    assert BAD_DAY.date() in days_saved(repo)
+    archive.downloads.clear()
+
+    # Only BTC is in this run, but the exclusion applies to TAO too.
+    report = await excluding(verifier, BAD_DAY).run(symbols=[BTC])
+    assert (report.status, archive.downloads) == ("ok", [])
+    for symbol in (BTC, TAO):
+        assert BAD_DAY.date() not in days_saved(repo, symbol)
+        assert repo.shift_results("binanceusdm", symbol)[BAD_DAY.date()] == "unclear"
+    # The next 00:00 reading came from the bad day's 23:55 label, so it's gone too.
+    removed = set(before) - set(saved(repo))
+    assert min(removed) == BAD_DAY
+    assert max(removed) == BAD_DAY + DAY
+    assert len(removed) == 49
+    assert original(repo) == raw
+
+
+async def test_recheck_never_brings_an_excluded_day_back(verifier, repo, archive) -> None:
+    await collect(verifier)
+    await excluding(verifier, BAD_DAY).run(symbols=[BTC])
+    archive.downloads.clear()
+    # Even if it's later removed from the settings, the database remembers it.
+    await excluding(verifier).run(symbols=[BTC], recheck=True)
+    assert BAD_DAY not in archive.downloads
+    assert BAD_DAY.date() not in days_saved(repo)
+    assert BAD_DAY + DAY not in saved(repo)
+    assert repo.excluded_days("binanceusdm") == {BAD_DAY.date(): "known fault"}
+    with repo.engine.connect() as connection:
+        reason = connection.scalar(
+            text("SELECT reason FROM oi_shift_checks WHERE day = :day"), {"day": BAD_DAY.date()}
+        )
+    assert reason == "excluded: known fault"
+
+
+async def test_exclusion_still_applies_when_a_coin_fails(verifier, repo, exchange) -> None:
+    await collect(verifier)
+    await verifier.run(symbols=[BTC])
+    exchange.prices_fail = True
+    report = await excluding(verifier, BAD_DAY).run(symbols=[BTC], recheck=True)
+    assert report.status == "failed"
+    assert BAD_DAY.date() not in days_saved(repo)
+
+
+def scale_amounts(archive: Archive, coins: list[str]) -> None:
+    """Make amount AND value wrong by the same factor, so the price still looks right."""
+    real = archive.download
+    market_ids = {coin.split("/")[0] + "USDT" for coin in coins}
+
+    async def download(market_id: str, day: datetime) -> bytes | None:
+        content = await real(market_id, day)
+        if market_id not in market_ids or day != BAD_DAY:
+            return content
+        lines = ["create_time,symbol,sum_open_interest,sum_open_interest_value"]
+        for index in range(288):
+            label = day + index * M5
+            time = archive.taken_at(label, day)
+            faulty = 11 <= time.hour < 13
+            size = Decimal(1000) * (Decimal("0.4") if faulty else 1)
+            lines.append(f"{label:%Y-%m-%d %H:%M:%S},{market_id},{size},{size * price(time)}")
+        buffer = io.BytesIO()
+        with zipfile.ZipFile(buffer, "w") as file:
+            file.writestr(f"{market_id}-metrics-{day:%Y-%m-%d}.csv", "\n".join(lines))
+        return buffer.getvalue()
+
+    archive.download = download
+
+
+async def verify_coins(verifier: ArchiveVerifier, monkeypatch, faulty: int):
+    # Smooth normal amounts, so only the fault can look like a jump.
+    monkeypatch.setitem(globals(), "amount", lambda time: Decimal(1000))
+    for coin in COINS:
+        verifier.exchange.listed[coin] = datetime(2020, 1, 1, tzinfo=UTC)
+    await collect(verifier, symbols=COINS)
+    scale_amounts(verifier.archive, COINS[:faulty])
+    return await excluding(verifier).run(symbols=COINS)
+
+
+async def test_fault_on_five_coins_is_excluded_for_good(verifier, repo, monkeypatch) -> None:
+    report = await verify_coins(verifier, monkeypatch, faulty=5)
+    # Every coin's time check passed. Only the cross-coin check found the fault.
+    assert report.days["unclear"] == 0
+    assert list(report.excluded) == [BAD_DAY.date().isoformat()]
+    assert all(BAD_DAY.date() not in days_saved(repo, coin) for coin in COINS)
+
+    # Checking one coin again mustn't bring the day back, although the other
+    # coins' readings for it are gone.
+    report = await excluding(verifier).run(symbols=COINS[:1], recheck=True)
+    assert report.excluded == {}
+    assert BAD_DAY.date() not in days_saved(repo, COINS[0])
+    assert "5 coins" in repo.excluded_days("binanceusdm")[BAD_DAY.date()]
+
+
+async def test_jump_on_four_coins_is_kept(verifier, repo, monkeypatch) -> None:
+    report = await verify_coins(verifier, monkeypatch, faulty=4)
+    assert report.excluded == {}
+    assert all(BAD_DAY.date() in days_saved(repo, coin) for coin in COINS)
+    assert repo.excluded_days("binanceusdm") == {}

@@ -33,7 +33,7 @@ def test_wrapper_only_exposes_public_market_data() -> None:
         "candles",
         "daily_quote_volumes",
         "funding",
-        "mark_opens_5m",
+        "mark_prices_5m",
         "markets",
         "open_interest",
         "server_time",

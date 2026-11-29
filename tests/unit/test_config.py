@@ -1,4 +1,5 @@
 import tomllib
+from datetime import date
 
 import pytest
 from pydantic import ValidationError
@@ -19,6 +20,7 @@ def test_shipped_config_matches_the_approved_plan() -> None:
     assert config.collection.history_days == 730
     assert config.universe.always_include == ["TAO", "SOL", "LINK", "SUI"]
     assert "SILVER" in config.universe.excluded_bases
+    assert date(2026, 10, 15) in [item.day for item in config.open_interest.excluded_days]
 
 
 def test_4h_is_rejected_because_it_is_built_from_1h(raw: dict) -> None:
