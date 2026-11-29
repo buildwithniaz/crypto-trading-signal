@@ -44,7 +44,8 @@ def _okx_is_crypto(info: Mapping[str, Any]) -> bool:
 
 CAPABILITIES: dict[str, Capabilities] = {
     "binanceusdm": Capabilities(
-        candle_page=500,
+        # Costs 2 of Binance's rate limit. 500 or more costs 5.
+        candle_page=499,
         funding_page=1000,
         oi_page=500,
         oi_timeframes=frozenset({"30m", "1h"}),
