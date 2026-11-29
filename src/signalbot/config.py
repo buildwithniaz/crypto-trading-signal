@@ -94,6 +94,28 @@ class RegimeConfig(_Section):
     block_alt_longs_in_btc_downtrend: bool
 
 
+class BacktestConfig(_Section):
+    taker_fee: float = Field(ge=0, lt=0.01)
+    maker_fee: float = Field(ge=0, lt=0.01)
+    # If true, a target pays the maker fee and no slippage, but price must trade
+    # past it. Otherwise, it's filled like any other order.
+    targets_use_maker: bool
+    slippage_base: float = Field(ge=0)
+    slippage_atr_share: float = Field(ge=0)
+    slippage_impact: float = Field(ge=0)
+    # Changes fills only, so tests with higher slippage use the same entry rules.
+    slippage_multiplier: float = Field(ge=1)
+    max_volume_share: float = Field(gt=0, le=1)
+    max_cost_r: float = Field(gt=0)
+    starting_equity: float = Field(gt=0)
+    risk_per_trade: float = Field(gt=0, le=0.01)
+    max_position_equity: float = Field(gt=0)
+    min_order_value: float = Field(ge=0)
+    max_positions: int = Field(ge=1)
+    max_same_direction: int = Field(ge=1)
+    max_open_risk: float = Field(gt=0)
+
+
 class LoggingConfig(_Section):
     level: Literal["DEBUG", "INFO", "WARNING", "ERROR"] = "INFO"
     file: Path = Path("logs/signalbot.log")
@@ -109,6 +131,7 @@ class AppConfig(_Section):
     universe: UniverseConfig
     open_interest: OpenInterestConfig
     regime: RegimeConfig
+    backtest: BacktestConfig
     logging: LoggingConfig
 
 

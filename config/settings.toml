@@ -68,6 +68,30 @@ reason = "wrong amounts on many coins from about 10:55 to 12:30 UTC, then zero o
 # Many altcoin longs are really one bet on BTC. Never change this using results.
 block_alt_longs_in_btc_downtrend = true
 
+[backtest]
+# Today's fees, also applied to past trades. From a third party, not Binance's
+# official table. The user approved these rates on 30 November 2026.
+taker_fee = 0.0005
+maker_fee = 0.0002
+targets_use_maker = false
+# Slippage = base + share x ATR + impact x ATR x sqrt(order / median 15m volume).
+# There's no order-book data, so this isn't calibrated. 2x and 3x are also tested.
+slippage_base = 0.0001
+slippage_atr_share = 0.05
+slippage_impact = 1.0
+slippage_multiplier = 1.0
+max_volume_share = 0.05
+# Skip trades whose expected round-trip cost is higher than this, in R.
+max_cost_r = 0.2
+starting_equity = 10000
+risk_per_trade = 0.005
+max_position_equity = 1.0
+min_order_value = 10
+max_positions = 5
+# Includes BTC: many longs are really one bet on BTC.
+max_same_direction = 3
+max_open_risk = 0.025
+
 [logging]
 level = "INFO"
 file = "logs/signalbot.log"

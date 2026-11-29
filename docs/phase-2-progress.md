@@ -21,8 +21,8 @@ Read this first when resuming, then the approved plan in
 | 2. Features, readers, holdout guard and look-ahead tests | Done (details below) |
 | 3. Regime filter | Done (details below) |
 | 4. Setup A, end to end | Done (details below) |
-| 5. Backtester and costs | **Next** |
-| 6. Metrics, trial log and report, including trades per week | Not started |
+| 5. Backtester and costs | Done (details below) |
+| 6. Metrics, trial log and report, including trades per week | **Next** |
 | 7. Setups B and C | Not started |
 | 8. Past watchlists: daily data, **checkpoint**, then 15m data | Not started |
 | 9. Walk-forward, baselines and development report | Not started |
@@ -142,7 +142,50 @@ Read this first when resuming, then the approved plan in
 - Scanner signals exactly match backtester signals, on bars with signals and the
   bars on either side.
 
+### Step 5: backtester and costs (30 November 2026)
+
+**Built**
+- **`backtest/market.py`:** `build_market` puts every coin on the same 15m grid. At
+  row r, a decision can use row r and earlier, plus the open of row r + 1.
+- **`backtest/costs.py`:** `expected_slippage` is for decisions and uses only past
+  conditions. `fill_slippage` is for fills and uses the worse of past conditions
+  and the fill bar's. The 2x and 3x stress tests change fills only.
+- **`backtest/trade.py`:** follows one trade bar by bar, including funding.
+- **`backtest/engine.py`:** `run_backtest(signals, markets, config, RunOptions)`
+  handles the portfolio. It also supports delayed entry and running without
+  portfolio limits. Skipped trades and their reasons are kept.
+- **Settings:** `[backtest]` in `config/settings.toml`. A test checks them against
+  the approved values.
+
+**Timing and R problems found in review and fixed.** Putting each one back made a
+test fail:
+- Entries at the same time all use the same equity, because their fills aren't
+  known yet.
+- A time exit frees its slot straight away, but its result is used one bar later
+  (`settled_row`). Its slippage depends on the next bar.
+- **R uses the risk planned at the decision**, not the actual fill. Otherwise, a
+  bad entry fill would make the loss look smaller.
+- The cautious cost for missing funding is charged at the exit. Charging it
+  earlier would reveal that the trade stays open.
+
+**Details the plan left open**, decided before seeing any returns:
+- A bar without volume can't be used to enter or exit. After 24 hours without
+  trading, the position closes at the last traded price with 3x slippage, and
+  the result is flagged.
+- Targets are never filled at a better price, even if the bar opens past them.
+- The cost limit uses two taker fees and twice the expected entry slippage.
+- The minimum order is $10. Slippage is limited to 50% of the price.
+- Any trade open during part of the June funding gap pays the cautious cost,
+  because the exact missing time isn't certain.
+
+**Not done yet:** no returns have been calculated on real data.
+
 ## Open issues
+
+- **The 0.2R cost limit may skip many trades.** Two taker fees alone use 0.2R when
+  the stop is 0.5% away, so the stop must be wider than that once slippage is
+  added. This is an approved rule, so don't loosen it after seeing results. The
+  report will show how many trades it skips.
 
 - **OI loading is slow:** about 25 seconds for all 21 coins. Every load starts from
   the beginning, because starting later could change whether a coin is blocked.
