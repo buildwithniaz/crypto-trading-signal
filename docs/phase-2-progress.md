@@ -23,8 +23,8 @@ Read this first when resuming, then the approved plan in
 | 4. Setup A, end to end | Done (details below) |
 | 5. Backtester and costs | Done (details below) |
 | 6. Metrics, trial log and report, including trades per week | Done (details below) |
-| 7. Setups B and C | **Next** |
-| 8. Past watchlists: daily data, **checkpoint**, then 15m data | Not started |
+| 7. Setups B and C | Done (details below) |
+| 8. Past watchlists: daily data, **checkpoint**, then 15m data | **Next** |
 | 9. Walk-forward, baselines and development report | Not started |
 | 10. Review, then the holdout if approved | Not started |
 
@@ -218,7 +218,35 @@ test fail:
 - A full sample report and chart, created from made-up trades and looked at. The
   gross result minus costs equals the net result.
 
+### Step 7: Setups B and C (30 November 2026)
+
+**Built**
+- **`setups/breakout.py`** (B) and **`setups/sweep.py`** (C), on 30m and 1h. With
+  Setup A, that's 5 strategies and **22 variants**, as planned. Setup D is left out.
+- The scanner, look-ahead tests and scanner comparison include them automatically.
+
+**Details the plan left open**, decided before seeing any returns:
+- **B:** the range width, breakout and retest limits use the ATR from the bar
+  **before** the breakout. Only one breakout is tracked at a time. If time runs out,
+  that same bar can be a new breakout. A missing bar cancels the wait for a retest.
+- **C:** a level is unbroken only if price hasn't gone below it at all since the
+  swing, even briefly. Depth uses the ATR from before the move. For "within 3
+  bars", the first bar below the level counts as the first. Only the latest level
+  that's old enough is used. A missing bar clears every level.
+- **Both:** a trigger blocked by the regime or stop rules doesn't use up the setup.
+  Stops use the ATR at the signal.
+
+**Checked**
+- Limits, both directions and both timeframes, with hand-made bars.
+- Look-ahead tests for all 22 variants, around real signal times. Each needs at
+  least 3 signals, or the test fails. The first made-up market had too few B
+  retests, so the test data's volume now varies more. The setup rules and the
+  minimum didn't change.
+- The scanner comparison now covers at least one signal from every strategy.
+
 ## Open issues
+
+- **Slow tests:** the signal look-ahead tests take about 4 minutes.
 
 - **The 0.2R cost limit may skip many trades.** Two taker fees alone use 0.2R when
   the stop is 0.5% away, so the stop must be wider than that once slippage is

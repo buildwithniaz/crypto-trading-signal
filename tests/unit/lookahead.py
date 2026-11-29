@@ -46,7 +46,9 @@ class Market:
 Compute = Callable[[Market], Mapping[str, pd.DataFrame]]
 
 
-def make_market(days: int = 100, coins: tuple[str, ...] = ("A",), seed: int = 0) -> Market:
+def make_market(
+    days: int = 100, coins: tuple[str, ...] = ("A",), seed: int = 0, volume_spread: float = 0.5
+) -> Market:
     random = np.random.default_rng(seed)
     end = START + pd.Timedelta(days=days)
     candles, funding, oi = {}, {}, {}
@@ -60,7 +62,7 @@ def make_market(days: int = 100, coins: tuple[str, ...] = ("A",), seed: int = 0)
                 "high": np.maximum(first, close) * (1 + random.exponential(0.001, len(opens))),
                 "low": np.minimum(first, close) * (1 - random.exponential(0.001, len(opens))),
                 "close": close,
-                "volume": random.lognormal(10, 0.5, len(opens)),
+                "volume": random.lognormal(10, volume_spread, len(opens)),
             },
             index=opens,
         )

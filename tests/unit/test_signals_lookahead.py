@@ -21,7 +21,8 @@ NAMES = [f"{s.name} {v.name}" for s, v in CASES]
 
 @pytest.fixture(scope="module")
 def market() -> Market:
-    return make_market(days=160, coins=(COIN, BTC), seed=5)
+    # Volume that jumps more, and this seed, give even rare variants enough signals.
+    return make_market(days=160, coins=(COIN, BTC), seed=4, volume_spread=1.5)
 
 
 def setup_input(inputs: Market, symbol: str = COIN) -> SetupInput:
@@ -101,8 +102,12 @@ def test_scanner_matches_the_backtester_signals(market: Market, original: SetupI
             for t, row in find_signals(strategy, variant, data).iterrows():
                 key = (symbol, strategy.name, variant.name, row["price"], row["stop"])
                 by_time.setdefault(t, set()).add(key)
-    # Times with signals, and one bar either side.
-    chosen = sorted(by_time)[:: max(1, len(by_time) // 4)]
+    # A signal from every strategy, plus one bar either side of it.
+    chosen = []
+    for name in STRATEGIES:
+        times = sorted(t for t, keys in by_time.items() if any(k[1] == name for k in keys))
+        assert times, name
+        chosen.append(times[len(times) // 2])
     for t in sorted({time + step * BAR for time in chosen for step in (-1, 0, 1)}):
         if t > market.end:
             continue
