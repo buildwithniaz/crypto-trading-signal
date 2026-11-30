@@ -19,7 +19,7 @@ from test_kline_archive import HEADER, Server, connect, make_zip, row
 def clean(engine: Engine, repo: Repository) -> Engine:
     with engine.begin() as connection:
         assert connection.scalar(text("SELECT current_database()")).startswith("signalbot_test_")
-        connection.execute(text("TRUNCATE research.daily_candles, research.archive_files"))
+        connection.execute(text("TRUNCATE research.archive_files CASCADE"))
     return engine
 
 
@@ -100,3 +100,21 @@ async def test_volumes_are_kept_separate_for_settled_contracts(clean: Engine) ->
         "PUMPUSDT": [Decimal(1)],
         "PUMPUSDTSETTLED": [Decimal(2)],
     }
+
+
+async def test_lists_never_read_volume_from_the_holdout(clean: Engine) -> None:
+    server = Server({path("AUSDT"): content("AUSDT", row(1))})
+    async with connect(server) as archive:
+        await download_daily(archive, clean, 2)
+    with clean.begin() as connection:
+        for day in ("2026-08-31", "2026-09-01", "2026-10-15"):
+            connection.execute(
+                text(
+                    "INSERT INTO research.daily_candles SELECT market_id, CAST(:day AS date), "
+                    "open, high, low, close, volume, quote_volume, source_path "
+                    "FROM research.daily_candles WHERE day = '2024-02-01'"
+                ),
+                {"day": day},
+            )
+    days = load_daily_volumes(clean)["AUSDT"]
+    assert [day.isoformat() for day in days] == ["2024-02-01", "2026-08-31"]

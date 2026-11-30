@@ -5,10 +5,13 @@ from decimal import Decimal
 
 import pytest
 
-from signalbot.config import load_config
+from pydantic import ValidationError
+
+from signalbot.config import PastWatchlistConfig, load_config
 from signalbot.universe.past import (
     Contract,
     Kind,
+    Overlap,
     PastWatchlist,
     contract_kind,
     months,
@@ -30,10 +33,11 @@ def history(volume: float, first: date = START, last: date = MONTH + 60 * DAY) -
     }
 
 
-def build(volumes: dict, kinds: dict | None = None, month: date = MONTH) -> PastWatchlist:
-    return past_watchlist(
-        month, volumes, dict.fromkeys(volumes, Kind.CRYPTO) | (kinds or {}), CONFIG
-    )
+def build(
+    volumes: dict, kinds: dict | None = None, month: date = MONTH, same_coin: tuple = ()
+) -> PastWatchlist:
+    every = dict.fromkeys(volumes, Kind.CRYPTO) | (kinds or {})
+    return past_watchlist(month, volumes, every, CONFIG, same_coin)
 
 
 def names(result: PastWatchlist) -> list[str]:
@@ -203,3 +207,93 @@ def test_months() -> None:
     assert next_month(date(2024, 1, 31)) == date(2024, 2, 1)
     found = months(date(2023, 11, 1), date(2024, 2, 1))
     assert found == [date(2023, 11, 1), date(2023, 12, 1), date(2024, 1, 1), date(2024, 2, 1)]
+
+
+# --- old and new symbols of the same coin ------------------------------------------
+
+SAME = (("OLD", "NEW"),)
+
+
+@pytest.mark.parametrize(("old", "new", "kept"), [(9, 5, "OLD"), (5, 9, "NEW"), (9, 9, "NEW")])
+def test_only_the_higher_volume_symbol_is_kept(old: int, new: int, kept: str) -> None:
+    volumes = {"OLD": history(old), "NEW": history(new), "B": history(3), "C": history(2)}
+    assert set(names(build(volumes))) == {"OLD", "NEW"}  # without the rule
+    result = build(volumes, same_coin=SAME)
+    assert names(result) == [kept, "B"]
+    dropped = "NEW" if kept == "OLD" else "OLD"
+    values = {"OLD": Decimal(old), "NEW": Decimal(new)}
+    assert result.overlaps == (Overlap(kept, dropped, values[kept], values[dropped]),)
+
+
+def test_overlap_is_reported_even_if_neither_symbol_is_listed() -> None:
+    volumes = {"OLD": history(1), "NEW": history(2), "B": history(9), "C": history(8)}
+    result = build(volumes, same_coin=SAME)
+    assert names(result) == ["B", "C"]
+    assert [(o.kept, o.dropped) for o in result.overlaps] == [("NEW", "OLD")]
+
+
+def test_symbols_that_do_not_both_qualify_are_not_an_overlap() -> None:
+    ended = history(99, last=MONTH - 10 * DAY)
+    new = history(5, first=MONTH - 95 * DAY)
+    volumes = {"OLD": ended, "NEW": new, "B": history(3), "C": history(2)}
+    result = build(volumes, same_coin=SAME)
+    assert (names(result), result.overlaps) == (["NEW", "B"], ())
+    too_new = volumes | {"OLD": history(5), "NEW": history(99, first=MONTH - 89 * DAY)}
+    result = build(too_new, same_coin=SAME)
+    assert (names(result), result.overlaps) == (["OLD", "B"], ())
+
+
+def test_which_symbol_is_kept_uses_no_later_data() -> None:
+    old, new = history(9), history(5)
+    for n in range(60):
+        new[MONTH + n * DAY] = Decimal(10**9)
+    volumes = {"OLD": old, "NEW": new, "B": history(3), "C": history(2)}
+    assert names(build(volumes, same_coin=SAME))[0] == "OLD"
+
+
+def test_the_higher_volume_symbol_can_change_each_month() -> None:
+    old, new = history(9), history(5)
+    for day in old:
+        if day >= MONTH:
+            old[day], new[day] = Decimal(5), Decimal(9)
+    volumes = {"OLD": old, "NEW": new, "B": history(3), "C": history(2)}
+    assert names(build(volumes, same_coin=SAME))[0] == "OLD"
+    assert names(build(volumes, month=date(2024, 7, 1), same_coin=SAME))[0] == "NEW"
+
+
+def test_every_other_symbol_in_a_group_is_left_out() -> None:
+    volumes = {name: history(9 - i) for i, name in enumerate("XYZBC")}
+    result = build(volumes, same_coin=(("X", "Y", "Z"),))
+    assert names(result) == ["X", "B"]
+    assert [o.dropped for o in result.overlaps] == ["Y", "Z"]
+
+
+# --- the user's decisions ------------------------------------------------------------
+
+
+def test_confirmed_contracts_count_as_crypto_but_cannot_override_known_types() -> None:
+    confirmed = ["EOSUSDT", "TSLAUSDT", "USDCUSDT"]
+    contracts = {"TSLAUSDT": Contract("TSLAUSDT", "TSLA", "TRADIFI_PERPETUAL", "EQUITY")}
+    assert contract_kind("EOSUSDT", contracts, CONFIG, confirmed) is Kind.CRYPTO
+    assert contract_kind("OTHERUSDT", contracts, CONFIG, confirmed) is Kind.UNCLEAR
+    assert contract_kind("EOSUSDTSETTLED", contracts, CONFIG, confirmed) is Kind.UNCLEAR
+    assert contract_kind("TSLAUSDT", contracts, CONFIG, confirmed) is Kind.EXCLUDED
+    assert contract_kind("USDCUSDT", contracts, CONFIG, confirmed) is Kind.EXCLUDED
+
+
+def test_saved_decisions_match_the_users_answers() -> None:
+    saved = load_config().past_watchlists
+    assert saved.confirmed_crypto == ["EOSUSDT", "MATICUSDT", "RNDRUSDT", "SXPUSDT", "TOMOUSDT"]
+    for pair in (
+        ["MATICUSDT", "POLUSDT"],
+        ["RNDRUSDT", "RENDERUSDT"],
+        ["TOMOUSDT", "VICUSDT"],
+    ):
+        assert pair in saved.same_coin
+    assert [(v.market_id, v.day) for v in saved.valid_from] == [("PUMPUSDT", date(2025, 7, 10))]
+
+
+@pytest.mark.parametrize("groups", [[["A"]], [["A", "B"], ["B", "C"]], [["A", "A"]]])
+def test_bad_same_coin_groups_are_refused(groups: list[list[str]]) -> None:
+    with pytest.raises(ValidationError, match="same_coin"):
+        PastWatchlistConfig(confirmed_crypto=[], same_coin=groups, valid_from=[])

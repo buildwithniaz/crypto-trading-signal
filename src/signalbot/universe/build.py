@@ -1,4 +1,4 @@
-"""Build every past watchlist and estimate the 15m download, without starting it."""
+"""Build, check and save the past watchlists, using only data from before the holdout."""
 
 from collections.abc import Mapping, Sequence
 from dataclasses import dataclass
@@ -7,12 +7,11 @@ from decimal import Decimal
 
 from sqlalchemy import Engine, text
 
-from signalbot.collector.kline_archive import ArchiveFile, KlineArchive
-from signalbot.concurrency import run_limited
-from signalbot.config import UniverseConfig
+from signalbot.config import PastWatchlistConfig, UniverseConfig
+from signalbot.marketdata.scope import HOLDOUT_START
 from signalbot.universe.past import (
     Contract,
-    Kind,
+    Overlap,
     PastWatchlist,
     contract_kind,
     months,
@@ -21,13 +20,16 @@ from signalbot.universe.past import (
     restarts,
 )
 
-# The holdout's lists use only volume, never prices or returns. They're needed to
-# know which coins its 15m data must cover.
 FIRST_LIST = date(2023, 3, 1)
-LAST_LIST = date(2026, 11, 1)
+LAST_LIST = date(2026, 8, 1)  # the last one before the holdout
+LAST_MONTH = f"{LAST_LIST:%Y-%m}"  # the last month of data that may be downloaded
 # Covers the 600 4h bars (100 days) of warm-up before a coin's first list.
 WARMUP_MONTHS = 4
 BTC = "BTCUSDT"
+
+
+class ListsNotFinal(RuntimeError):
+    """A person still needs to decide something, so the lists can't be used."""
 
 
 @dataclass(frozen=True)
@@ -46,6 +48,11 @@ class PastUniverse:
     def unclear(self) -> dict[str, list[date]]:
         """Each contract that needs a person to decide, with the months it affects."""
         return _months(self.lists, "unclear")
+
+    @property
+    def overlaps(self) -> list[tuple[date, Overlap]]:
+        """Every month in which two symbols of the same coin both qualified."""
+        return [(item.month, overlap) for item in self.lists for overlap in item.overlaps]
 
     def reused(self) -> dict[str, list[date]]:
         """Listed or unclear symbols that might have been used for more than one coin.
@@ -75,18 +82,24 @@ def _months(lists: Sequence[PastWatchlist], group: str) -> dict[str, list[date]]
 
 
 def load_daily_volumes(engine: Engine) -> dict[str, dict[date, Decimal]]:
-    """Actual USDT volume for each archive symbol. It doesn't read any prices."""
+    """Actual USDT volume for each archive symbol, before the holdout only.
+
+    It doesn't read any prices.
+    """
     volumes: dict[str, dict[date, Decimal]] = {}
     query = text(
-        "SELECT market_id, day, quote_volume FROM research.daily_candles ORDER BY market_id, day"
+        "SELECT market_id, day, quote_volume FROM research.daily_candles "
+        "WHERE day < :end ORDER BY market_id, day"
     )
     with engine.connect() as connection:
-        for market_id, day, volume in connection.execute(query):
+        for market_id, day, volume in connection.execute(query, {"end": HOLDOUT_START.date()}):
             volumes.setdefault(market_id, {})[day] = volume
     return volumes
 
 
-def build_past_universe(engine: Engine, exchange: str, config: UniverseConfig) -> PastUniverse:
+def build_past_universe(
+    engine: Engine, exchange: str, config: UniverseConfig, decisions: PastWatchlistConfig
+) -> PastUniverse:
     with engine.connect() as connection:
         rows = connection.execute(
             text(
@@ -98,37 +111,71 @@ def build_past_universe(engine: Engine, exchange: str, config: UniverseConfig) -
     contracts = {row.market_id: Contract(*row[:4]) for row in rows}
     listed_at = {row.market_id: row.listed_at for row in rows}
     volumes = load_daily_volumes(engine)
-    kinds = {market_id: contract_kind(market_id, contracts, config) for market_id in volumes}
+    kinds = {
+        market_id: contract_kind(market_id, contracts, config, decisions.confirmed_crypto)
+        for market_id in volumes
+    }
     lists = tuple(
-        past_watchlist(month, volumes, kinds, config) for month in months(FIRST_LIST, LAST_LIST)
+        past_watchlist(month, volumes, kinds, config, decisions.same_coin)
+        for month in months(FIRST_LIST, LAST_LIST)
     )
     return PastUniverse(lists, contracts, listed_at, volumes)
 
 
-def needed_months(listed: Sequence[date]) -> tuple[str, str]:
-    """The first and last 15m months for a coin, including warm-up.
+def require_final(result: PastUniverse, decisions: PastWatchlistConfig) -> None:
+    """Refuse lists with unclear contracts, or reused symbols without a start date."""
+    if result.unclear:
+        raise ListsNotFinal(f"needs a decision: {', '.join(result.unclear)}")
+    starts = {item.market_id: item.day for item in decisions.valid_from}
+    for market_id, days in result.reused().items():
+        # Data may start only once the symbol was last reused.
+        if market_id not in starts or starts[market_id] < max(days):
+            raise ListsNotFinal(
+                f"{market_id} may have been reused on {max(days)}, so it needs a start date"
+            )
 
-    One extra month lets trades opened at the end of the last one finish.
+
+def save_watchlists(
+    engine: Engine, result: PastUniverse, decisions: PastWatchlistConfig
+) -> int:
+    """Replace every saved list with the final ones, in one transaction."""
+    require_final(result, decisions)
+    rows = [
+        {
+            "month": item.month,
+            "market_id": member.market_id,
+            "rank": member.rank,
+            "volume": member.median_daily_volume,
+        }
+        for item in result.lists
+        for member in item.members
+    ]
+    with engine.begin() as connection:
+        connection.execute(text("DELETE FROM research.past_watchlists"))
+        connection.execute(
+            text(
+                "INSERT INTO research.past_watchlists "
+                "(month, market_id, rank, median_daily_volume) "
+                "VALUES (:month, :market_id, :rank, :volume)"
+            ),
+            rows,
+        )
+    return len(rows)
+
+
+def needed_months(listed: Sequence[date]) -> tuple[str, str]:
+    """The first and last months of data for a coin, including warm-up.
+
+    One extra month lets trades opened at the end of the last one finish. It
+    never goes past the last month before the holdout.
     """
     first = min(listed)
     number = first.year * 12 + first.month - 1 - WARMUP_MONTHS
     start = date(number // 12, number % 12 + 1, 1)
-    return f"{start:%Y-%m}", f"{next_month(max(listed)):%Y-%m}"
+    return f"{start:%Y-%m}", min(f"{next_month(max(listed)):%Y-%m}", LAST_MONTH)
 
 
-async def list_15m_files(
-    archive: KlineArchive, listed: Mapping[str, Sequence[date]], concurrency: int
-) -> dict[str, list[ArchiveFile]]:
-    """The 15m files to download. This only lists them. BTC is always needed, for regimes."""
-    everything = months(FIRST_LIST, LAST_LIST)
-    wanted = dict(listed) | {BTC: everything}
-
-    async def find(market_id: str) -> list[ArchiveFile]:
-        return await archive.files(market_id, "15m", *needed_months(wanted[market_id]))
-
-    found: dict[str, list[ArchiveFile]] = {}
-    for market_id, result in await run_limited(sorted(wanted), concurrency, find):
-        if isinstance(result, Exception):
-            raise RuntimeError(f"can't list files for {market_id}: {result}") from result
-        found[market_id] = result
-    return found
+def wanted_months(listed: Mapping[str, Sequence[date]]) -> dict[str, tuple[str, str]]:
+    """The months to download for each coin. BTC needs them all, for regimes."""
+    everything = dict(listed) | {BTC: months(FIRST_LIST, LAST_LIST)}
+    return {market_id: needed_months(found) for market_id, found in sorted(everything.items())}

@@ -57,6 +57,28 @@ stable_bases = [
     "XSGD", "BIDR", "IDRT", "TRYB", "PAXG", "XAUT",
 ]
 
+[past_watchlists]
+# Missing from Binance's current records. The user confirmed these as crypto on
+# 30 November 2026.
+confirmed_crypto = ["EOSUSDT", "MATICUSDT", "RNDRUSDT", "SXPUSDT", "TOMOUSDT"]
+# Old and new symbols of the same coin. If more than one could be on a monthly
+# list, only the one with the highest volume is kept. The first three are from
+# the user. The others follow the same rule, and their old symbols are listed too.
+same_coin = [
+    ["MATICUSDT", "POLUSDT"],
+    ["RNDRUSDT", "RENDERUSDT"],
+    ["TOMOUSDT", "VICUSDT"],
+    ["EOSUSDT", "AUSDT"],
+    ["FTMUSDT", "SUSDT"],
+    ["MKRUSDT", "SKYUSDT"],
+]
+
+# The symbol was used for another contract before this day. Never import anything
+# earlier. The database enforces this for PUMP too.
+[[past_watchlists.valid_from]]
+market_id = "PUMPUSDT"
+day = 2025-07-10
+
 # Permanently excluded from verified open interest, for every coin. A recheck
 # can't bring these days back. Days found by the cross-coin check are kept in
 # the database (oi_excluded_days).

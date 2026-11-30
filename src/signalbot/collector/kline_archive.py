@@ -1,4 +1,4 @@
-"""Daily candles from Binance's public archive, for rebuilding past watchlists.
+"""Candles and funding from Binance's public archive, for past watchlists.
 
 Files stay in memory and are never extracted to disk. A file is used only if
 its SHA-256 checksum matches. Downloads can be stopped and resumed.
@@ -13,7 +13,7 @@ import re
 import zipfile
 from collections.abc import Sequence
 from dataclasses import dataclass, field
-from datetime import UTC, date, datetime, timedelta
+from datetime import date, datetime, timedelta
 from decimal import Decimal
 from typing import Any
 from urllib.parse import quote
@@ -27,13 +27,14 @@ from signalbot.concurrency import run_limited
 from signalbot.config import RetryConfig
 from signalbot.exchange.client import InvalidData, parse_candle, to_decimal
 from signalbot.exchange.retry import Retrier, TransientError, raise_for_limit
-from signalbot.timeutils import from_ms
+from signalbot.timeutils import floor_time, from_ms
 
 log = logging.getLogger(__name__)
 
 FILES_URL = "https://data.binance.vision"
 LIST_URL = "https://s3-ap-northeast-1.amazonaws.com/data.binance.vision"
 PREFIX = "data/futures/um/monthly/klines/"
+FUNDING_PREFIX = "data/futures/um/monthly/fundingRate/"
 XML = "{http://s3.amazonaws.com/doc/2006-03-01/}"
 # Any characters, because some symbols are in Chinese. Old contracts can end in
 # SETTLED, and may be different from a newer contract with the same base name.
@@ -43,6 +44,10 @@ LAST_MONTH = "2026-10"
 MAX_BYTES = 5_000_000
 DAY = timedelta(days=1)
 COLUMNS = 12
+FUNDING_COLUMNS = ["calc_time", "funding_interval_hours", "last_funding_rate"]
+# Features and the backtester treat a settlement as on the hour, so it can only
+# be slightly off.
+MAX_SETTLEMENT_OFFSET = timedelta(seconds=30)
 
 
 @dataclass(frozen=True)
@@ -64,8 +69,19 @@ class DailyCandle:
     quote_volume: Decimal
 
 
-def parse_daily(content: bytes, file: ArchiveFile) -> list[DailyCandle]:
-    """Every candle in the file. Anything unexpected rejects the whole file."""
+@dataclass(frozen=True)
+class ArchiveCandle:
+    timestamp: datetime  # open time
+    open: Decimal
+    high: Decimal
+    low: Decimal
+    close: Decimal
+    volume: Decimal
+    quote_volume: Decimal
+
+
+def read_rows(content: bytes, file: ArchiveFile) -> tuple[str, list[list[str]]]:
+    """The CSV's name and rows."""
     name = file.path.rsplit("/", 1)[-1].removesuffix(".zip") + ".csv"
     try:
         with zipfile.ZipFile(io.BytesIO(content)) as archive:
@@ -74,9 +90,14 @@ def parse_daily(content: bytes, file: ArchiveFile) -> list[DailyCandle]:
             lines = archive.read(name).decode("utf-8").splitlines()
     except (zipfile.BadZipFile, KeyError, UnicodeDecodeError) as error:
         raise InvalidData(f"cannot read {name}: {error}") from error
+    return name, list(csv.reader(lines))
 
-    candles: dict[date, DailyCandle] = {}
-    for number, row in enumerate(csv.reader(lines), start=1):
+
+def parse_candles(content: bytes, file: ArchiveFile, step: timedelta) -> list[ArchiveCandle]:
+    """Every candle in the file. Anything unexpected rejects the whole file."""
+    name, rows = read_rows(content, file)
+    candles: dict[datetime, ArchiveCandle] = {}
+    for number, row in enumerate(rows, start=1):
         if number == 1 and row and row[0] == "open_time":
             continue  # older files have no header
         if len(row) != COLUMNS:
@@ -85,23 +106,58 @@ def parse_daily(content: bytes, file: ArchiveFile) -> list[DailyCandle]:
             opened, closed = from_ms(int(row[0])), from_ms(int(row[6]))
         except (ValueError, OverflowError) as error:
             raise InvalidData(f"{name} line {number} has a bad time") from error
-        if opened != datetime(opened.year, opened.month, opened.day, tzinfo=UTC):
-            raise InvalidData(f"{name} line {number} doesn't start at midnight UTC")
-        if closed != opened + DAY - timedelta(milliseconds=1) or f"{opened:%Y-%m}" != file.month:
+        if opened != floor_time(opened, step):
+            raise InvalidData(f"{name} line {number} doesn't start on a candle boundary")
+        if closed != opened + step - timedelta(milliseconds=1) or f"{opened:%Y-%m}" != file.month:
             raise InvalidData(f"{name} line {number} has the wrong dates")
         values = parse_candle(row[:6])  # checks the prices and volume
         quote_volume = to_decimal(row[7])
         if quote_volume < 0 or (quote_volume > 0) != (values.volume > 0):
             raise InvalidData(f"{name} line {number} has volumes that don't agree")
-        candle = DailyCandle(
-            opened.date(), values.open, values.high, values.low, values.close,
+        candle = ArchiveCandle(
+            opened, values.open, values.high, values.low, values.close,
             values.volume, quote_volume,
         )  # fmt: skip
-        if candles.setdefault(candle.day, candle) != candle:
-            raise InvalidData(f"{name} has two different candles for {candle.day}")
+        if candles.setdefault(opened, candle) != candle:
+            raise InvalidData(f"{name} has two different candles for {opened}")
     if not candles:
         raise InvalidData(f"{name} is empty")
-    return [candles[day] for day in sorted(candles)]
+    return [candles[opened] for opened in sorted(candles)]
+
+
+def parse_daily(content: bytes, file: ArchiveFile) -> list[DailyCandle]:
+    return [
+        DailyCandle(c.timestamp.date(), c.open, c.high, c.low, c.close, c.volume, c.quote_volume)
+        for c in parse_candles(content, file, DAY)
+    ]
+
+
+def parse_funding(content: bytes, file: ArchiveFile) -> list[tuple[datetime, Decimal]]:
+    """Exact settlement times and rates. The interval column isn't used.
+
+    It can say 4 hours even when a settlement is missing.
+    """
+    name, rows = read_rows(content, file)
+    if not rows or rows[0] != FUNDING_COLUMNS:
+        raise InvalidData(f"{name} has unexpected columns")
+    rates: dict[datetime, Decimal] = {}
+    for number, row in enumerate(rows[1:], start=2):
+        if len(row) != len(FUNDING_COLUMNS):
+            raise InvalidData(f"{name} line {number} has {len(row)} columns")
+        try:
+            settled = from_ms(int(row[0]))
+        except (ValueError, OverflowError) as error:
+            raise InvalidData(f"{name} line {number} has a bad time") from error
+        if f"{settled:%Y-%m}" != file.month:
+            raise InvalidData(f"{name} line {number} is from another month")
+        if settled - floor_time(settled, timedelta(hours=1)) > MAX_SETTLEMENT_OFFSET:
+            raise InvalidData(f"{name} line {number} isn't on the hour: {settled}")
+        rate = to_decimal(row[2])
+        if rates.setdefault(settled, rate) != rate:
+            raise InvalidData(f"{name} has two different rates for {settled}")
+    if not rates:
+        raise InvalidData(f"{name} is empty")
+    return sorted(rates.items())
 
 
 class KlineArchive:
@@ -136,9 +192,21 @@ class KlineArchive:
         first: str = FIRST_MONTH,
         last: str = LAST_MONTH,
     ) -> list[ArchiveFile]:
-        """Monthly files from first to last, inclusive. Lists them without downloading."""
-        prefix = f"{PREFIX}{market_id}/{timeframe}/"
-        start = f"{prefix}{market_id}-{timeframe}-"
+        """Monthly candle files from first to last, inclusive. Only lists them."""
+        return await self._monthly(
+            f"{PREFIX}{market_id}/{timeframe}/", f"{market_id}-{timeframe}-", market_id, first, last
+        )
+
+    async def funding_files(self, market_id: str, first: str, last: str) -> list[ArchiveFile]:
+        """Monthly funding files from first to last, inclusive. Only lists them."""
+        return await self._monthly(
+            f"{FUNDING_PREFIX}{market_id}/", f"{market_id}-fundingRate-", market_id, first, last
+        )
+
+    async def _monthly(
+        self, prefix: str, name: str, market_id: str, first: str, last: str
+    ) -> list[ArchiveFile]:
+        start = prefix + name
         _, entries = await self._list(prefix)
         found = []
         for path, size in entries:

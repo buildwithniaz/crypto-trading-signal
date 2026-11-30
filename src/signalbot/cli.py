@@ -12,6 +12,7 @@ from sqlalchemy import Engine
 
 from signalbot.collector.freshness import check_symbol, watchlist_is_fresh
 from signalbot.collector.gap_check import check_gaps
+from signalbot.collector.history_import import ImportReport, import_history
 from signalbot.collector.kline_archive import DailyReport, KlineArchive, download_daily
 from signalbot.collector.oi_archive import OpenInterestArchive
 from signalbot.collector.oi_verify import ArchiveVerifier, VerifyReport
@@ -30,7 +31,12 @@ from signalbot.exchange.client import PublicExchange
 from signalbot.logging_setup import setup_logging
 from signalbot.regime.classifier import Regime
 from signalbot.scanner.scan import ScanResult, scan
-from signalbot.universe.build import build_past_universe, list_15m_files
+from signalbot.universe.build import (
+    build_past_universe,
+    require_final,
+    save_watchlists,
+    wanted_months,
+)
 from signalbot.universe.selector import refresh_universe
 
 log = logging.getLogger(__name__)
@@ -111,7 +117,14 @@ def build_parser() -> argparse.ArgumentParser:
     )
     actions.add_parser(
         "checkpoint",
-        help="show past watchlists and the 15m download size; downloads no 15m data",
+        help="show past watchlists and the download size; downloads and saves nothing",
+    )
+    actions.add_parser(
+        "save-lists", help="save the final watchlists from before the holdout"
+    )
+    actions.add_parser(
+        "download-15m",
+        help="download 15m candles and funding from before the holdout; safe to repeat",
     )
     commands.add_parser(
         "scan", help="print setups on the latest closed 15m bar; sends nothing"
@@ -272,35 +285,54 @@ def _print_daily(report: DailyReport) -> int:
     return 0 if report.complete else 1
 
 
+def _print_import(report: ImportReport) -> int:
+    print(
+        f"{'complete' if report.complete else 'INCOMPLETE'}: {report.symbols} coins, "
+        f"{report.files} files, {report.new_files} new ({report.new_bytes / 1e6:.1f} MB), "
+        f"{report.new_rows['15m']} candles and {report.new_rows['funding']} settlements"
+    )
+    print(f"Funding gaps recorded, none filled: {report.gaps}")
+    for path, count in sorted(report.too_early.items()):
+        print(f"  left out {count} rows from before the coin's start date: {path}")
+    for item in sorted(report.gap_left_out):
+        print(f"  left out a June 2026 gap settlement: {item}")
+    for label, error in report.errors.items():
+        print(f"  {label}: {error}")
+    return 0 if report.complete else 1
+
+
 async def _checkpoint(archive: KlineArchive, engine: Engine, config: AppConfig) -> int:
-    """Only lists the 15m files. Downloading them needs separate approval."""
-    result = build_past_universe(engine, config.exchange.primary, config.universe)
-    listed, unclear = result.listed, result.unclear
+    """Everything here is from before the holdout."""
+    result = build_past_universe(
+        engine, config.exchange.primary, config.universe, config.past_watchlists
+    )
     print(f"Lists: {len(result.lists)}, {result.lists[0].month} to {result.lists[-1].month}")
-    print(f"Coins on at least one list: {len(listed)}")
-    print(f"Contracts that need a decision: {len(unclear)}")
-    for market_id, found in unclear.items():
+    print(f"Coins on at least one list: {len(result.listed)}")
+    print(f"Contracts that need a decision: {len(result.unclear)}")
+    for market_id, found in result.unclear.items():
         ranks = [m.rank for w in result.lists for m in w.unclear if m.market_id == market_id]
         print(f"  {market_id}: {len(found)} month(s) from {found[0]}, best rank {min(ranks)}")
+    print(f"Months with two symbols of the same coin: {len(result.overlaps)}")
+    for month, item in result.overlaps:
+        print(f"  {month}: kept {item.kept}, left out {item.dropped}")
     reused = result.reused()
     print(f"Symbols that may have been reused: {len(reused)}")
     for market_id, days in reused.items():
         print(f"  {market_id}: {', '.join(day.isoformat() for day in days)}")
+    require_final(result, config.past_watchlists)
+    print("The lists are final.")
 
-    limit = config.collection.archive_concurrency
-    for label, wanted in (
-        ("Confirmed coins and BTC", listed),
-        ("Including contracts that need a decision", {**unclear, **listed}),
-    ):
-        files = await list_15m_files(archive, wanted, limit)
-        flat = [file for group in files.values() for file in group]
-        print(
-            f"{label}: {len(files)} symbols, {len(flat)} monthly 15m files, "
-            f"{sum(file.size for file in flat) / 1e6:.0f} MB compressed"
-        )
-        for market_id, group in files.items():
-            if not group:
-                print(f"  no 15m files: {market_id}")
+    wanted = wanted_months(result.listed)
+    count = size = 0
+    for market_id, months in wanted.items():
+        for files in (
+            await archive.files(market_id, "15m", *months),
+            await archive.funding_files(market_id, *months),
+        ):
+            count += len(files)
+            size += sum(file.size for file in files)
+    print(f"To download: {len(wanted)} coins, {count} files, {size / 1e6:.0f} MB")
+    print(f"Months: {min(m[0] for m in wanted.values())} to {max(m[1] for m in wanted.values())}")
     return 0
 
 
@@ -309,7 +341,23 @@ async def _history(args: argparse.Namespace, engine: Engine, config: AppConfig) 
     async with KlineArchive(config.retry, limit) as archive:
         if args.action == "download-daily":
             return _print_daily(await download_daily(archive, engine, limit))
-        return await _checkpoint(archive, engine, config)
+        if args.action == "checkpoint":
+            return await _checkpoint(archive, engine, config)
+
+        decisions = config.past_watchlists
+        result = build_past_universe(
+            engine, config.exchange.primary, config.universe, decisions
+        )
+        if args.action == "save-lists":
+            print(f"Saved {save_watchlists(engine, result, decisions)} list entries")
+            return 0
+        require_final(result, decisions)
+        valid_from = {item.market_id: item.day for item in decisions.valid_from}
+        return _print_import(
+            await import_history(
+                archive, engine, wanted_months(result.listed), valid_from, limit
+            )
+        )
 
 
 async def _execute(

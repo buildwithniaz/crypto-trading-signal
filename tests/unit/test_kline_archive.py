@@ -12,9 +12,12 @@ import pytest
 
 from signalbot.collector.kline_archive import (
     PREFIX,
+    FUNDING_PREFIX,
     ArchiveFile,
     KlineArchive,
+    parse_candles,
     parse_daily,
+    parse_funding,
 )
 from signalbot.config import load_config
 from signalbot.exchange.client import InvalidData
@@ -98,6 +101,74 @@ def test_damaged_or_wrong_files_are_rejected() -> None:
     for content in (b"not a zip", make_zip([row(1)], "OTHERUSDT-1d-2024-02.csv")):
         with pytest.raises(InvalidData, match="cannot read"):
             parse_daily(content, make_file())
+
+
+# --- 15m candles and funding ------------------------------------------------------
+
+M15 = timedelta(minutes=15)
+
+
+def row_15m(minute: int, day: int = 1, **changes: str) -> str:
+    start = int(datetime(2024, 2, day, tzinfo=UTC).timestamp() * 1000) + minute * 60_000
+    times = {"open_time": str(start), "close_time": str(start + 15 * 60_000 - 1)}
+    return row(1, **(times | changes))
+
+
+def test_15m_candles() -> None:
+    file = make_file()
+    candles = parse_candles(make_zip([row_15m(15), row_15m(0)]), file, M15)
+    assert [c.timestamp.minute for c in candles] == [0, 15]
+    for bad in ([row_15m(5)], [row(1)], [row_15m(0), row_15m(0, close="10")]):
+        with pytest.raises(InvalidData):
+            parse_candles(make_zip(bad), file, M15)
+
+
+FUNDING_HEADER = "calc_time,funding_interval_hours,last_funding_rate"
+
+
+def settlement(hour: float, rate: str = "0.0001", month: int = 2, offset_ms: int = 0) -> str:
+    start = int(datetime(2024, month, 1, tzinfo=UTC).timestamp() * 1000)
+    return f"{start + int(hour * 3_600_000) + offset_ms},8,{rate}"
+
+
+def test_funding_keeps_exact_times_and_ignores_the_interval_column() -> None:
+    lines = [FUNDING_HEADER, settlement(8, "-0.0002", offset_ms=15), settlement(0)]
+    rates = parse_funding(make_zip(lines), make_file())
+    assert [(t.hour, t.microsecond, str(r)) for t, r in rates] == [
+        (0, 0, "0.0001"),
+        (8, 15_000, "-0.0002"),
+    ]
+
+
+@pytest.mark.parametrize(
+    "lines",
+    [
+        [],
+        [FUNDING_HEADER],
+        [settlement(0)],  # no header
+        ["calc_time,last_funding_rate", "0,1"],
+        [FUNDING_HEADER, settlement(0), settlement(0, "0.5")],
+        [FUNDING_HEADER, settlement(0.5)],
+        [FUNDING_HEADER, settlement(0, offset_ms=30_001)],
+        [FUNDING_HEADER, settlement(0, month=3)],
+        [FUNDING_HEADER, settlement(0, "nan")],
+        [FUNDING_HEADER, settlement(0) + ",extra"],
+        [FUNDING_HEADER, "abc,8,0.1"],
+    ],
+)
+def test_unexpected_funding_rejects_the_whole_file(lines: list[str]) -> None:
+    with pytest.raises(InvalidData):
+        parse_funding(make_zip(lines), make_file())
+
+
+async def test_funding_files_are_limited_to_the_requested_months() -> None:
+    paths = [
+        f"{FUNDING_PREFIX}AUSDT/AUSDT-fundingRate-{m}.zip"
+        for m in ("2024-01", "2024-02", "2024-03", "2024-04")
+    ]
+    async with connect(Server(dict.fromkeys(paths, b"x"))) as archive:
+        found = await archive.funding_files("AUSDT", "2024-02", "2024-03")
+    assert [f.path for f in found] == paths[1:3]
 
 
 # --- downloads -------------------------------------------------------------------

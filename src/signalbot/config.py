@@ -81,6 +81,27 @@ class UniverseConfig(_Section):
         return self
 
 
+class ValidFrom(_Section):
+    market_id: str
+    day: date
+
+
+class PastWatchlistConfig(_Section):
+    confirmed_crypto: list[str]
+    same_coin: list[list[str]]
+    valid_from: list[ValidFrom]
+
+    @model_validator(mode="after")
+    def _no_contradictions(self) -> "PastWatchlistConfig":
+        symbols = [symbol for group in self.same_coin for symbol in group]
+        if any(len(group) < 2 for group in self.same_coin) or len(set(symbols)) != len(symbols):
+            raise ValueError("same_coin groups need two or more symbols, each in only one group")
+        ids = [item.market_id for item in self.valid_from]
+        if len(set(ids)) != len(ids):
+            raise ValueError("valid_from has the same symbol more than once")
+        return self
+
+
 class ExcludedDay(_Section):
     day: date
     reason: str = Field(min_length=1)
@@ -129,6 +150,7 @@ class AppConfig(_Section):
     retry: RetryConfig
     freshness: FreshnessConfig
     universe: UniverseConfig
+    past_watchlists: PastWatchlistConfig
     open_interest: OpenInterestConfig
     regime: RegimeConfig
     backtest: BacktestConfig

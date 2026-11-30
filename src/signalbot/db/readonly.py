@@ -16,6 +16,11 @@ RESEARCH_RELATIONS = (
     ("public", "universe_snapshots"),
     ("public", "universe_members"),
     ("research", "usable_open_interest"),
+    # These reject anything from the holdout (see migration 0007).
+    ("research", "past_watchlists"),
+    ("research", "candles_15m"),
+    ("research", "funding_rates"),
+    ("research", "funding_gaps"),
 )
 
 

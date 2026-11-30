@@ -5,10 +5,12 @@ status or the always-included coins, because those would be hindsight.
 
 Contract types come from today's records. They only show whether a contract is
 crypto, which shouldn't change. If a type isn't known, a person must decide.
+
+Old and new symbols of the same coin never both count in one list.
 """
 
 import re
-from collections.abc import Mapping, Sequence
+from collections.abc import Collection, Mapping, Sequence
 from dataclasses import dataclass
 from datetime import date, timedelta
 from decimal import Decimal
@@ -48,18 +50,35 @@ class PastMember:
 
 
 @dataclass(frozen=True)
+class Overlap:
+    """Two symbols of the same coin both qualified, so only one could be ranked."""
+
+    kept: str
+    dropped: str
+    kept_volume: Decimal
+    dropped_volume: Decimal
+
+
+@dataclass(frozen=True)
 class PastWatchlist:
     month: date
     members: tuple[PastMember, ...]
     # Any of these could make the list if it's crypto. Their ranks are the best
     # possible. If there are any, the list isn't final.
     unclear: tuple[PastMember, ...]
+    # Every month in which two symbols of a coin qualified, at any rank.
+    overlaps: tuple[Overlap, ...] = ()
 
 
 def contract_kind(
-    market_id: str, contracts: Mapping[str, Contract], config: UniverseConfig
+    market_id: str,
+    contracts: Mapping[str, Contract],
+    config: UniverseConfig,
+    confirmed: Collection[str] = (),
 ) -> Kind:
-    """SETTLED symbols aren't in today's records, so they're unclear.
+    """`confirmed` are unclear contracts that the user confirmed as crypto.
+
+    SETTLED symbols aren't in today's records, so they're unclear.
 
     The type isn't copied from the symbol without SETTLED, because that could be
     a different contract.
@@ -69,7 +88,7 @@ def contract_kind(
     if base.upper() in config.stable_bases or base.upper() in config.excluded_bases:
         return Kind.EXCLUDED
     if contract is None or not contract.underlying_type or not contract.contract_type:
-        return Kind.UNCLEAR
+        return Kind.CRYPTO if market_id in confirmed else Kind.UNCLEAR
     is_crypto = contract.contract_type == "PERPETUAL" and contract.underlying_type == "COIN"
     return Kind.CRYPTO if is_crypto else Kind.EXCLUDED
 
@@ -96,8 +115,13 @@ def past_watchlist(
     volumes: Mapping[str, Volumes],
     kinds: Mapping[str, Kind],
     config: UniverseConfig,
+    same_coin: Sequence[Sequence[str]] = (),
 ) -> PastWatchlist:
-    """The top coins by median daily volume over the previous complete days."""
+    """The top coins by median daily volume over the previous complete days.
+
+    If several symbols in a `same_coin` group qualify, only the one with the
+    highest median volume is kept. That uses only earlier days too.
+    """
     if month.day != 1:
         raise ValueError("lists are made on the first day of a month")
     window = [month - n * DAY for n in range(1, config.volume_lookback_days + 1)]
@@ -111,6 +135,13 @@ def past_watchlist(
         if any(day not in history for day in window):
             continue
         medians[market_id] = Decimal(median(history[day] for day in window))
+
+    overlaps: list[Overlap] = []
+    for group in same_coin:
+        found = sorted((m for m in group if m in medians), key=lambda m: (-medians[m], m))
+        for dropped in found[1:]:
+            kept = found[0]
+            overlaps.append(Overlap(kept, dropped, medians[kept], medians.pop(dropped)))
 
     # The symbol breaks ties, so the same data always gives the same list.
     order = sorted(medians, key=lambda market_id: (-medians[market_id], market_id))
@@ -130,6 +161,7 @@ def past_watchlist(
         month,
         tuple(PastMember(m, rank, medians[m]) for rank, m in enumerate(crypto, start=1)),
         tuple(PastMember(m, best_rank(m), medians[m]) for m in unclear),
+        tuple(overlaps),
     )
 
 
