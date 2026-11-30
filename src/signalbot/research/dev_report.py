@@ -28,6 +28,13 @@ NOT_VARIANTS = {
 }  # fmt: skip
 
 
+# The wording the user approved. Don't call the holdout unused or unseen.
+HOLDOUT_NOTE = (
+    "No strategy backtests have been run on the holdout. Some data from those dates was "
+    "used for data-quality checks and early watchlist work."
+)
+
+
 def rule_variants(trials: TrialLog) -> int:
     """Unique rule variants tried, including funding and OI filters."""
     return len(
@@ -47,12 +54,12 @@ def summary(
     if passed:
         lines += [
             f"**{', '.join(passed)} passed every development test.** This isn't approval for "
-            "paper trading. The holdout hasn't been opened, and needs the user's approval.",
+            f"paper trading. {HOLDOUT_NOTE} Opening it needs the user's approval.",
         ]
     else:
         lines += [
             "**No edge found. No strategy passed every development test, so none can be used "
-            "for paper trading.** The holdout hasn't been opened, so it's still unused.",
+            f"for paper trading.** {HOLDOUT_NOTE}",
         ]
     rows = []
     for study in studies:
