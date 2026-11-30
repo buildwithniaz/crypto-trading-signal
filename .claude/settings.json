@@ -1,0 +1,17 @@
+{
+  "$schema": "https://json.schemastore.org/claude-code-settings.json",
+  "permissions": {
+    "deny": [
+      "mcp__ccxt__create_order",
+      "mcp__ccxt__edit_order",
+      "mcp__ccxt__cancel_order",
+      "mcp__ccxt__cancel_all_orders",
+      "mcp__ccxt__transfer",
+      "mcp__ccxt__withdraw",
+      "mcp__ccxt__set_leverage",
+      "mcp__ccxt__set_margin_mode",
+      "mcp__ccxt__call_write_method",
+      "mcp__ccxt__call_implicit_write"
+    ]
+  }
+}

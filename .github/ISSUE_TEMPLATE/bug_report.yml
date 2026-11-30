@@ -1,0 +1,47 @@
+name: Bug report
+description: Something is broken, or a result looks wrong
+labels: [bug]
+body:
+  - type: markdown
+    attributes:
+      value: |
+        **Don't include passwords, tokens, API keys or your `.env` file.** Check logs
+        for personal details before you post them. Report security problems
+        [privately](https://github.com/buildwithniaz/crypto-trading-signal/security/advisories/new).
+  - type: textarea
+    id: what
+    attributes:
+      label: What happened, and what did you expect?
+    validations:
+      required: true
+  - type: textarea
+    id: steps
+    attributes:
+      label: How can we reproduce it?
+      description: Include the exact commands. Use made-up data if you can.
+    validations:
+      required: true
+  - type: dropdown
+    id: results
+    attributes:
+      label: Could this change research results?
+      description: For example, look-ahead, wrong costs or bad data.
+      options:
+        - Not sure
+        - "Yes"
+        - "No"
+    validations:
+      required: true
+  - type: input
+    id: version
+    attributes:
+      label: Commit, operating system and uv version
+      placeholder: "commit abc1234, Windows 11, uv 0.13.9"
+    validations:
+      required: true
+  - type: textarea
+    id: logs
+    attributes:
+      label: Logs
+      description: Remove any secrets and personal details first.
+      render: text

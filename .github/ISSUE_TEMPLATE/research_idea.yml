@@ -1,0 +1,51 @@
+name: Research idea
+description: Suggest a strategy, feature or test before running it
+labels: [research]
+body:
+  - type: markdown
+    attributes:
+      value: |
+        **Please post this before running any backtests.** 176 rule variants have
+        already been tested on this data, and each new one makes lucky results more
+        likely. See [CONTRIBUTING.md](https://github.com/buildwithniaz/crypto-trading-signal/blob/main/CONTRIBUTING.md).
+  - type: textarea
+    id: idea
+    attributes:
+      label: What's the idea, and why might it work?
+    validations:
+      required: true
+  - type: textarea
+    id: rules
+    attributes:
+      label: What are the exact rules?
+      description: Entry, stop, target, time limit and the data it needs.
+    validations:
+      required: true
+  - type: input
+    id: variants
+    attributes:
+      label: How many variants would you test?
+    validations:
+      required: true
+  - type: textarea
+    id: costs
+    attributes:
+      label: Why could it still work after costs?
+      description: In round 1 training, costs averaged about 0.16-0.20R per trade.
+    validations:
+      required: true
+  - type: textarea
+    id: wrong
+    attributes:
+      label: What result would prove it wrong?
+    validations:
+      required: true
+  - type: checkboxes
+    id: checks
+    attributes:
+      label: Checks
+      options:
+        - label: I haven't run backtests for this idea on this project's test period, or I've described them all above.
+          required: true
+        - label: This idea doesn't use holdout data (1 September to 29 November 2026).
+          required: true

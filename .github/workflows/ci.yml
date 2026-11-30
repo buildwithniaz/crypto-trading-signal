@@ -1,0 +1,66 @@
+name: CI
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ci-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  tests:
+    name: Unit and database tests
+    runs-on: ubuntu-24.04
+    timeout-minutes: 60
+
+    services:
+      db:
+        # timescale/timescaledb:2.28.3-pg17, the same version as docker-compose.yml
+        image: timescale/timescaledb@sha256:9372c578c11ea83c56e4a8f7af6ec4156646722d270f5ade79559ccb101161a9
+        env:
+          POSTGRES_DB: crypto_signals
+          POSTGRES_USER: crypto
+          # Only for this temporary database.
+          POSTGRES_PASSWORD: ci-only
+          TIMESCALEDB_TELEMETRY: "off"
+        ports:
+          - 127.0.0.1:5432:5432
+        # TCP on purpose: the temporary first-start server only uses a socket.
+        options: >-
+          --health-cmd "pg_isready -h 127.0.0.1 -U crypto -d crypto_signals"
+          --health-interval 5s
+          --health-timeout 5s
+          --health-retries 20
+          --health-start-period 20s
+
+    env:
+      POSTGRES_HOST: 127.0.0.1
+      POSTGRES_PORT: "5432"
+      POSTGRES_DB: crypto_signals
+      POSTGRES_USER: crypto
+      POSTGRES_PASSWORD: ci-only
+
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - uses: astral-sh/setup-uv@1db35dd8eee11c5894872e0b383ae6c406cf738d # v10.4.0
+        with:
+          version: "0.13.9"
+
+      - name: Install locked packages
+        run: uv sync --locked
+
+      - name: Run tests
+        run: uv run --no-sync pytest --junitxml=test-results.xml
+
+      # Without a database, its tests are skipped instead of failing.
+      - name: Fail if any test was skipped
+        run: uv run --no-sync python .github/check_no_skips.py test-results.xml

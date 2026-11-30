@@ -1,13 +1,21 @@
 # Phase 2 progress
 
 Read this first when resuming, then the approved plan in
-[phase-2-plan.md](phase-2-plan.md). The branch is `feat/phase-2-scanner-backtester`.
+[phase-2-plan.md](phase-2-plan.md). Phase 2 is merged into `main`.
+
+**Commit hashes in these notes are from before the history was rewritten.** Find
+the new ones in [commit-map.md](commit-map.md).
 
 ## Rules that are easy to miss
 
 - **Ask before opening the holdout** (2026-09-01 to 2026-11-29). **It isn't
   approved.** The user approved the 15m and funding download only for dates
   before it. Don't add holdout data to the database.
+- **Use this wording in the README, these notes and any future holdout report:** "No
+  strategy backtests have been run on the holdout. Some data from those dates was
+  used for data-quality checks and early watchlist work." Don't call the holdout
+  unused or completely unseen. If an approved holdout backtest is run, update the
+  first sentence but keep the second.
 - Real backtests only through `signalbot develop`, or `signalbot buy-and-hold` for
   only the baselines. They need committed code, and
   log every run in `phase-2-trials.jsonl`. Commit that log after every run,
@@ -469,13 +477,15 @@ didn't borrow, but not funding. The bug is now fixed (see the next section).
 
 ### Round 1 finished (30 November 2026)
 
-**START HERE in a new session. STOP: the user is planning round 2.** Don't start new
+**START HERE in a new session, then read "Publishing" below. STOP: the user is
+planning round 2.** Don't start new
 strategies, change rules or run backtests before that plan is approved.
 
 **The user's decisions**
 - Fix buy-and-hold, then rerun and log only buy-and-hold. Don't rerun step 9.
-- **All five strategies stay rejected, and the holdout stays locked.** Nothing from
-  it has been used.
+- **All five strategies stay rejected, and the holdout stays locked.** No strategy
+  backtests have been run on the holdout. Some data from those dates was used for
+  data-quality checks and early watchlist work.
 
 **Buy-and-hold fix** (`8af8508`; all 1,204 tests passed and none were skipped)
 - If cash is negative after funding and any rebalance, `_Account.cover` sells just
@@ -505,8 +515,8 @@ strategies, change rules or run backtests before that plan is approved.
   is the buy-and-hold baseline, which is a test procedure.
 
 **Backup**
-- **File:** `D:\crypto-backups\crypto_signals_2026-11-30_120037Z.dump` (204,058,129
-  bytes), with its SHA-256 hash beside it. The two older backups are still there.
+- **File:** `crypto_signals_2026-11-30_120037Z.dump` (204,058,129 bytes), in a private
+  backup folder outside the repository, with its SHA-256 hash beside it. The two older backups are still there.
 - **Checked with a full restore:** it was restored into a temporary container with no
   network access, using the same image. `pg_restore` had no errors. **All 18 tables
   match the live database,** both in row counts and a hash of every row. The schema,
@@ -535,6 +545,24 @@ strategies, change rules or run backtests before that plan is approved.
   simulations for B-1h). Decide whether to change this before seeing new results.
 - **This data has now been used for 176 variants.** Every new idea adds to that count,
   so it's harder to tell a real edge from luck.
+
+### Publishing (30 November 2026)
+
+- **History:** only the names, emails and hashes changed in the first 40 commits.
+  [commit-map.md](commit-map.md) has the checks and both sets of hashes. **Don't
+  update old hashes in the trial log, reports or research code.**
+- **Reports:** the development reports call the holdout "still unused", which is too
+  broad. They haven't been edited, so the README explains this. **Before creating
+  another report, fix that wording in `research/dev_report.py`.** Any change there
+  counts as new rules, so it needs the user's approval.
+- **Data:** the repository doesn't include raw exchange datasets. One test has 9
+  rounded, real WLD open interest readings from 15 October 2026. The user decided to
+  keep them.
+- **Claude Code:** `.claude/settings.json` blocks CCXT's 10 tools that can make
+  changes. It only works in Claude Code, so never add exchange keys.
+- **Public access:** the user must say "make it public" before the repository is made
+  public. Then turn on GitHub's private vulnerability reporting, which `SECURITY.md`
+  needs.
 
 ## Open issues
 

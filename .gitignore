@@ -36,6 +36,30 @@ logs/
 # The development report links to this.
 !docs/phase-2-development-report-training-scores.csv
 
+# Backups, archives, local databases and keys, anywhere
+backups/
+dumps/
+*.sql
+*.dump.sha256
+*.bak
+*.backup
+*.7z
+*.zip
+*.tar
+*.gz
+*.tgz
+*.xz
+*.db
+*.sqlite
+*.sqlite3
+*.pem
+*.key
+*.p12
+*.pfx
+id_rsa*
+id_ed25519*
+test-results.xml
+
 # Claude Code personal settings
 .claude/settings.local.json
 CLAUDE.local.md
