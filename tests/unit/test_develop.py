@@ -483,7 +483,7 @@ def test_markets_do_not_depend_on_strategies() -> None:
 def test_excluded_candles_and_the_uncertain_list_are_always_reported(study: Study) -> None:
     result = study.run(A)
     excluded = load_excluded_candles()
-    lines = run._excluded(excluded)
+    lines = run.excluded_section(excluded, always_included=True)
     rows = [line for line in lines if line.startswith("| 20")]
     assert len(rows) == sum(len(times) for times in excluded.values())
     assert "| 2025-01-14 13:30 | every coin |" in rows
