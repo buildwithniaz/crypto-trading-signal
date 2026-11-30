@@ -22,7 +22,10 @@ class ExtraResult:
 
 
 # Logged so every run is on record, but these aren't variants of the rules.
-NOT_VARIANTS = {"walk-forward selection", "random entries", "always-included coins"}
+HOLD_VARIANT = "buy-and-hold baseline"
+NOT_VARIANTS = {
+    "walk-forward selection", "random entries", "always-included coins", HOLD_VARIANT,
+}  # fmt: skip
 
 
 def rule_variants(trials: TrialLog) -> int:
@@ -69,8 +72,8 @@ def summary(
         *table(["Strategy", "Decision", "Trades", "Expectancy", "Failed tests"], rows),
         f"**{variants} rule variants** were tried, including the funding and OI filters. With "
         "that many, some can look good just by luck. The variant count at the top is higher, "
-        "because it also counts test procedures: walk-forward selection, random entries and "
-        "always-included coins. Those aren't rule variants.",
+        "because it also counts test procedures: walk-forward selection, random entries, "
+        "always-included coins and buy-and-hold. Those aren't rule variants.",
         "",
         *_tests(studies),
         *_baselines(studies, holds),

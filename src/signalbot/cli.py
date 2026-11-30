@@ -7,6 +7,7 @@ import sys
 from collections import Counter
 from collections.abc import Callable, Sequence
 from datetime import datetime
+from pathlib import Path
 
 from sqlalchemy import Engine
 
@@ -30,6 +31,7 @@ from signalbot.db.session import collector_lock, make_engine
 from signalbot.exchange.client import PublicExchange
 from signalbot.logging_setup import setup_logging
 from signalbot.regime.classifier import Regime
+from signalbot.research.hold_run import hold_baselines
 from signalbot.research.run import develop
 from signalbot.scanner.scan import ScanResult, scan
 from signalbot.universe.build import (
@@ -39,7 +41,7 @@ from signalbot.universe.build import (
     wanted_months,
 )
 from signalbot.universe.selector import refresh_universe
-from signalbot.version import code_version
+from signalbot.version import CodeVersion, code_version
 
 log = logging.getLogger(__name__)
 
@@ -127,6 +129,10 @@ def build_parser() -> argparse.ArgumentParser:
     actions.add_parser(
         "download-15m",
         help="download 15m candles and funding from before the holdout; safe to repeat",
+    )
+    commands.add_parser(
+        "buy-and-hold",
+        help="run and log only the buy-and-hold baselines, with data from before the holdout",
     )
     commands.add_parser(
         "develop",
@@ -366,16 +372,18 @@ async def _history(args: argparse.Namespace, engine: Engine, config: AppConfig) 
         )
 
 
-def _develop(config: AppConfig) -> int:
+def _research(
+    config: AppConfig, work: Callable[[Engine, AppConfig, CodeVersion], Path]
+) -> int:
     """Uses only the research login. It can't read the holdout."""
     database = ResearchDatabaseSettings()
     setup_logging(config.logging, [database.password.get_secret_value()])
     engine = make_engine(database.url())
     try:
-        print(f"Report saved: {develop(engine, config, code_version())}")
+        print(f"Report saved: {work(engine, config, code_version())}")
         return 0
     except Exception:
-        log.exception("development run failed")
+        log.exception("research run failed")
         return 1
     finally:
         engine.dispose()
@@ -437,7 +445,9 @@ def main(argv: Sequence[str] | None = None) -> int:
     if args.command == "scan":
         return _scan(config)
     if args.command == "develop":
-        return _develop(config)
+        return _research(config, develop)
+    if args.command == "buy-and-hold":
+        return _research(config, hold_baselines)
 
     database = DatabaseSettings()
     setup_logging(config.logging, [database.password.get_secret_value()])

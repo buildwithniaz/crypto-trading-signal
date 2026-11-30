@@ -19,6 +19,7 @@ from signalbot.backtest.engine import BacktestResult, RunOptions, run_backtest
 from signalbot.backtest.market import CoinMarket, build_market
 from signalbot.config import BacktestConfig
 from signalbot.features.library import compute_features
+from signalbot.research import buyhold
 from signalbot.research.buyhold import buy_and_hold
 from signalbot.setups.base import LONG, SHORT
 
@@ -129,10 +130,22 @@ def test_backtests_without_missing_candles_never_change(inputs: Inputs, mode: st
     assert result_digest(result) == EXPECTED[mode]
 
 
-def test_buy_and_hold_without_missing_candles_never_changes(inputs: Inputs) -> None:
+def test_buy_and_hold_changes_only_when_it_sells_to_cover_funding(
+    inputs: Inputs, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Without those sales, it must still match the hash from before that fix."""
+    monkeypatch.setattr(buyhold._Account, "cover", lambda self, row: None)
     markets, _ = inputs
     lists = {date(2026, 2, 1): list("ABCH")}
     start = pd.Timestamp("2026-02-01", tz="UTC")
     result = buy_and_hold(markets, lists, DEFAULT, start, END)
     values = [float(value).hex() for value in [*result.equity, result.costs, result.funding]]
     assert digest(values) == EXPECTED_HOLD
+    # Otherwise, this wouldn't test anything.
+    assert result.lowest_cash < 0
+    assert result.highest_exposure > 1
+    monkeypatch.undo()
+    fixed = buy_and_hold(markets, lists, DEFAULT, start, END)
+    assert fixed.lowest_cash >= 0
+    assert fixed.highest_exposure <= 1
+    assert fixed.cover_sales > 0

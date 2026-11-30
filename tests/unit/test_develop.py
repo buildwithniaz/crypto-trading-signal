@@ -1,7 +1,7 @@
 """The whole of step 9 on made-up data. Every run must be in the trial log."""
 
 import json
-from dataclasses import replace
+from dataclasses import fields, replace
 from pathlib import Path
 
 import numpy as np
@@ -15,7 +15,7 @@ from signalbot.backtest.market import build_market
 from signalbot.marketdata.funding import FundingHistory
 from signalbot.marketdata.history import load_excluded_candles
 from signalbot.marketdata.oi import STATUS_CODES
-from signalbot.research import develop, run
+from signalbot.research import develop, hold_run, run
 from signalbot.research.buyhold import buy_and_hold
 from signalbot.research.dataset import Dataset, build_dataset
 from signalbot.research.dev_report import (
@@ -370,6 +370,96 @@ def test_dataset_keeps_only_signals_from_listed_months() -> None:
 def test_real_run_refuses_uncommitted_code_before_reading_anything() -> None:
     with pytest.raises(run.UncommittedCode):
         run.develop(None, None, CodeVersion("c", True, "r"))  # type: ignore[arg-type]
+
+
+def test_buy_and_hold_run_refuses_uncommitted_code_before_reading_anything() -> None:
+    with pytest.raises(hold_run.UncommittedCode):
+        hold_run.hold_baselines(None, None, CodeVersion("c", True, "r"))  # type: ignore[arg-type]
+
+
+def test_buy_and_hold_is_logged_before_it_starts_and_is_not_a_rule_variant(
+    data: Dataset, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    trials = TrialLog(tmp_path / "trials.jsonl")
+    month = pd.Timestamp("2024-02-01", tz="UTC")
+    markets = data.markets | {"BTCUSDT": data.markets["C"]}
+    end = FOLDS[-1].test.end
+    real, purposes = hold_run.buy_and_hold, []
+
+    def spy(*arguments):  # noqa: ANN002, ANN202
+        last = trials.entries()[-1]
+        assert last["event"] == "started"
+        purposes.append(last["details"]["purpose"])
+        return real(*arguments)
+
+    monkeypatch.setattr(hold_run, "buy_and_hold", spy)
+    details = {
+        "commit": "c" * 40, "data": "d" * 64, "watchlists": "w" * 64,
+        "data_until": end.isoformat(),
+    }  # fmt: skip
+
+    def holds():  # noqa: ANN202
+        return hold_run.run_holds(
+            markets, {month.date(): ["A", "B"]}, COSTLY, month, end, trials,
+            rules="r", settings="s", details=details,
+        )  # fmt: skip
+
+    found = holds()
+    assert purposes == [f"buy-and-hold: {name}" for name in found]
+    assert rule_variants(trials) == 0
+    assert (trials.counts().variants, trials.counts().runs, trials.counts().failed) == (1, 2, 0)
+    results = [e["result"] for e in trials.entries() if e["event"] == "finished"]
+    for hold, result in zip(found.values(), results, strict=True):
+        assert result["total_return"] == hold.total_return
+        assert result["highest_exposure"] == hold.highest_exposure
+
+    source = DataSource("Candles", "made up", month, end)
+    code = CodeVersion("c" * 40, False, "r" * 64)
+
+    def text() -> str:
+        return "\n".join(
+            hold_run.report(found, [source], code, "s" * 64, details, month, end, trials)
+        )
+
+    assert text().splitlines()[2].startswith("> **Survivorship bias:**")
+    assert "0 rule variants, in 2 runs (0 failed" in text()
+    assert text().count("| Yes |") == 2
+    assert "made up" in text()
+    assert "nan" not in text().lower().replace("binance", "")
+    found["BTC"] = replace(found["BTC"], lowest_cash=-5.0, highest_exposure=1.01)
+    assert text().count("| **No** |") == 1
+
+    def fail(*_):  # noqa: ANN002, ANN202
+        raise MemoryError("stopped")
+
+    monkeypatch.setattr(hold_run, "buy_and_hold", fail)
+    with pytest.raises(MemoryError):
+        holds()
+    assert trials.counts().failed == 1
+
+
+def test_markets_do_not_depend_on_strategies() -> None:
+    """Buy-and-hold prepares its data without strategies, so both must match."""
+    source = make_market(days=60, coins=("AUSDT", "BTCUSDT"), seed=4)
+    funding = {name: source.coin(name).funding for name in source.candles}
+
+    def build(strategies: list) -> dict:
+        return build_dataset(
+            source.candles, funding, {}, strategies,
+            start=pd.Timestamp("2026-02-01", tz="UTC"), end=source.end, btc="BTCUSDT",
+            block_alt_longs=True,
+        ).markets  # fmt: skip
+
+    without, full = build([]), build(list(STRATEGIES.values()))
+    for name, market in full.items():
+        for item in fields(market):
+            old, new = getattr(market, item.name), getattr(without[name], item.name)
+            if isinstance(old, np.ndarray):
+                np.testing.assert_array_equal(new, old)
+            elif isinstance(old, pd.DatetimeIndex):
+                assert new.equals(old)
+            else:
+                assert new == old
 
 
 def test_excluded_candles_and_the_uncertain_list_are_always_reported(study: Study) -> None:

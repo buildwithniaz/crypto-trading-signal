@@ -26,7 +26,7 @@ from signalbot.marketdata.funding import FundingHistory, empty_funding
 from signalbot.regime.classifier import Regime
 from signalbot.research import baselines
 from signalbot.research.baselines import RandomResult, random_entries
-from signalbot.research.buyhold import HoldResult, buy_and_hold
+from signalbot.research.buyhold import HoldResult, _Account, buy_and_hold
 from signalbot.research.dataset import Dataset
 from signalbot.research.metrics import Metrics
 from signalbot.research.promotion import development_checks
@@ -217,7 +217,9 @@ def test_fees_slippage_and_funding_are_paid() -> None:
     assert result.costs == pytest.approx(-result.total_return * FREE.starting_equity)
 
     charged = hold({"A": market("A", flat(), {200: 0.01, 300: -0.004})}, {FIRST: ["A"]})
-    assert charged.funding == pytest.approx(-0.006 * 9950)
+    # It pays $99.50 from $50 in cash, so it sells $49.50. That leaves 99.005 coins
+    # at $100, which receive 0.4%.
+    assert charged.funding == pytest.approx(-99.5 + 0.004 * 9_900.5)
     assert charged.equity.iloc[-1] == pytest.approx(10_000 + charged.funding)
     # The settlement at the first row is before anything is held.
     assert hold({"A": market("A", flat(), {0: 0.5})}, {FIRST: ["A"]}).funding == 0
@@ -275,13 +277,150 @@ def test_buy_and_hold_refuses_values_that_are_not_finite(field: str, bad: float)
 
 
 def test_it_never_borrows_even_with_high_costs() -> None:
-    from signalbot.research.buyhold import _Account
-
     markets = {name: market(name, flat()) for name in "ABCD"}
     account = _Account(markets, COSTLY.model_copy(update={"slippage_base": 0.02}))
     account.rebalance(list("ABCD"), 200)
     assert account.cash >= -0.03 * COSTLY.starting_equity / 4
     assert sum(q * 100 for q in account.held.values()) <= COSTLY.starting_equity
+
+
+# --- funding never creates leverage ----------------------------------------------
+
+HEAVY = {row: 0.01 for row in range(200, 4000, 32)}  # 1% every 8 hours
+
+
+@pytest.mark.parametrize("config", [FREE, COSTLY], ids=["free", "with costs"])
+def test_funding_is_paid_by_selling_not_borrowing(config) -> None:  # noqa: ANN001
+    # The price doubles, so funding is paid on a much larger position.
+    markets = {"A": market("A", flat(later=200.0), HEAVY)}
+    result = hold(markets, {FIRST: ["A"]}, config)
+    assert result.lowest_cash >= 0
+    assert 0.99 < result.highest_exposure <= 1
+    assert result.cover_sales > 50
+    assert result.funding < -3_000
+    # It loses a share of the position each time, not a fixed amount.
+    if config is FREE:
+        payments = sum(200 <= row <= len(result.equity) - 1 for row in HEAVY)
+        expected = 9_950 * 2 * 0.99**payments
+        assert result.equity.iloc[-1] == pytest.approx(expected, rel=0.01)
+    else:
+        free = hold(markets, {FIRST: ["A"]})
+        assert result.equity.iloc[-1] < free.equity.iloc[-1]
+        assert result.costs > free.costs == 0
+
+
+def account(frames: dict[str, pd.DataFrame], config=FREE, **held: float) -> _Account:  # noqa: ANN001
+    found = _Account({name: market(name, frame) for name, frame in frames.items()}, config)
+    found.cash, found.held = 0.0, dict(held)
+    return found
+
+
+def test_it_sells_just_enough_to_include_the_costs_of_the_sale() -> None:
+    config = FREE.model_copy(update={"taker_fee": 0.001, "slippage_base": 0.002})
+    found = account({"A": flat()}, config, A=90.0)
+    found.cash = -500.0
+    found.cover(200)
+    # 500 / (100 less 0.2% slippage, less a 0.1% fee on what's left), by hand.
+    sold = 500 / (100 * 0.998 * 0.999)
+    assert 90 - found.held["A"] == pytest.approx(sold, rel=1e-8)
+    assert 0 <= found.cash < 1e-4
+    assert found.costs == pytest.approx(sold * 100 - 500, rel=1e-6)
+    assert found.cover_sales == 1
+    # Larger orders have more slippage, which is included too.
+    found = account({"A": flat()}, COSTLY, A=90.0)
+    found.cash = -5_000.0
+    found.cover(200)
+    assert 0 <= found.cash < 1e-4
+
+
+def test_it_does_nothing_unless_cash_is_negative() -> None:
+    for cash in (0.0, 5.0):
+        found = account({"A": flat()}, COSTLY, A=90.0)
+        found.cash = cash
+        found.cover(200)
+        assert (found.cash, found.held, found.costs, found.cover_sales) == (
+            cash, {"A": 90.0}, 0, 0,
+        )  # fmt: skip
+
+
+def test_small_shortfall_sells_the_minimum_order() -> None:
+    found = account({"A": flat()}, A=90.0)
+    found.cash = -1.0
+    found.cover(200)
+    assert found.held["A"] == pytest.approx(89.9)  # $10, not $1
+    assert found.cash == pytest.approx(9.0)  # pays later funding
+    # A holding below the minimum can still be sold completely.
+    found = account({"A": flat()}, A=0.05)
+    found.cash = -1.0
+    found.cover(200)
+    assert (found.held, found.cash) == ({}, pytest.approx(4.0))
+
+
+def test_it_sells_the_largest_holding_first_then_the_next() -> None:
+    frames = {"A": flat(), "B": flat(), "C": flat()}
+    found = account(frames, A=10.0, B=30.0, C=20.0)
+    found.cash = -1_000.0
+    found.cover(200)
+    assert found.held == {"A": 10.0, "B": pytest.approx(20.0), "C": 20.0}
+    found = account(frames, A=10.0, B=30.0, C=20.0)
+    found.cash = -4_000.0
+    found.cover(200)
+    assert found.held == {"A": 10.0, "C": pytest.approx(10.0)}
+    assert found.cash == pytest.approx(0, abs=1e-4)
+    assert found.cover_sales == 2
+
+
+def test_coins_that_are_not_trading_wait_and_exposure_shows_it() -> None:
+    stopped = flat()
+    volume = stopped.columns.get_loc("volume")
+    stopped.iloc[201:210, volume] = 0.0
+    found = account({"A": stopped, "B": flat()}, A=30.0, B=10.0)
+    found.cash = -500.0
+    found.cover(200)
+    # A is larger, but only B is trading.
+    assert found.held == {"A": 30.0, "B": pytest.approx(5.0)}
+    found = account({"A": stopped}, A=30.0)
+    found.cash = -500.0
+    found.cover(200)
+    assert found.cash == -500
+    found.cover(209)  # the candle after this row is the first that trades again
+    assert found.cash == pytest.approx(0, abs=1e-4)
+
+    result = hold({"A": market("A", stopped, {203: 0.1})}, {FIRST: ["A"]})
+    assert result.highest_exposure > 1.05
+    assert result.lowest_cash == pytest.approx(50 - 995)
+    assert result.cover_sales == 1
+
+
+def test_cover_sales_use_the_next_open_and_never_change_earlier_equity() -> None:
+    frame = flat()
+    frame.iloc[301, frame.columns.get_loc("open")] = 80.0
+    frame.iloc[301, frame.columns.get_loc("low")] = 80.0
+    found = account({"A": frame}, A=90.0)
+    found.cash = -800.0
+    found.cover(300)
+    assert found.held["A"] == pytest.approx(80.0)
+
+    rates = {300: 0.05}
+    normal = hold({"A": market("A", flat(), rates)}, {FIRST: ["A"]}, COSTLY)
+    changed = flat()
+    changed.iloc[301:] = changed.iloc[301:] * 0.5
+    later = hold({"A": market("A", changed, rates)}, {FIRST: ["A"]}, COSTLY)
+    assert later.equity.iloc[:301].equals(normal.equity.iloc[:301])
+    assert later.equity.iloc[301] != normal.equity.iloc[301]
+
+
+def test_rebalancing_months_never_go_above_1x() -> None:
+    markets = {
+        "A": market("A", flat(later=200.0), HEAVY),
+        "B": market("B", flat(), HEAVY),
+        "C": market("C", flat(later=50.0), {r: -0.002 for r in HEAVY}),
+    }
+    result = hold(markets, {FIRST: ["A", "B"], SECOND: ["B", "C"]}, COSTLY)
+    assert result.lowest_cash >= 0
+    assert result.highest_exposure <= 1
+    assert result.cover_sales > 0
+    assert (result.equity > 0).all()
 
 
 def test_the_first_month_needs_a_list() -> None:

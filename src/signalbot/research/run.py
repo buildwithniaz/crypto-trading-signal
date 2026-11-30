@@ -1,9 +1,8 @@
 """Load the development data, run step 9 and write its report."""
 
-import hashlib
 import logging
-from collections.abc import Mapping, Sequence
-from datetime import UTC, date, datetime
+from collections.abc import Sequence
+from datetime import UTC, datetime
 from pathlib import Path
 
 import pandas as pd
@@ -14,15 +13,10 @@ from signalbot.marketdata.funding import load_funding
 from signalbot.marketdata.history import (
     EVERY_COIN,
     Excluded,
-    load_excluded_candles,
-    load_history_candles,
-    load_history_funding,
-    load_past_watchlists,
     load_symbols,
 )
 from signalbot.marketdata.oi import OpenInterestReader
 from signalbot.marketdata.scope import development_scope
-from signalbot.research.buyhold import HoldResult, buy_and_hold
 from signalbot.research.compare_runs import (
     FIRST_COMMIT,
     FIRST_REPORT,
@@ -42,6 +36,13 @@ from signalbot.research.dev_report import (
 )
 from signalbot.research.develop import RunInfo, Study, StrategyStudy
 from signalbot.research.fingerprint import data_fingerprint, settings_fingerprint
+from signalbot.research.hold_run import (
+    BTC,
+    UncommittedCode,
+    lists_fingerprint,
+    load_history,
+    run_holds,
+)
 from signalbot.research.metrics import Period, calculate
 from signalbot.research.report import DataSource, Report, table, write_report
 from signalbot.research.trials import TRIAL_LOG, Trial, TrialLog
@@ -60,7 +61,6 @@ log = logging.getLogger(__name__)
 
 REPORT = PROJECT_ROOT / "docs" / "phase-2-development-report.md"
 TRAINING_SCORES = REPORT.with_name(f"{REPORT.stem}-training-scores.csv")
-BTC = "BTCUSDT"
 ALWAYS_INCLUDED = ("TAO/USDT:USDT", "SOL/USDT:USDT", "LINK/USDT:USDT", "SUI/USDT:USDT")
 API_BTC = "BTC/USDT:USDT"
 # The first fold after our API candles have had 100 days of warm-up.
@@ -76,10 +76,6 @@ SURVIVORSHIP = (
 )
 
 
-class UncommittedCode(RuntimeError):
-    """Real results need committed code, so they can be reproduced."""
-
-
 def develop(engine, config: AppConfig, code: CodeVersion) -> Path:  # noqa: ANN001
     """Uses only the research login, and only data from before the holdout."""
     if code.uncommitted_changes:
@@ -91,19 +87,9 @@ def develop(engine, config: AppConfig, code: CodeVersion) -> Path:  # noqa: ANN0
     load_run(trials.entries(), FIRST_COMMIT)
 
     exchange = config.exchange.primary
-    scope = development_scope()
-    lists = load_past_watchlists(engine, scope)
-    expected = {month.date() for month in pd.date_range(
-        DEVELOPMENT_START, DEVELOPMENT_END, freq="MS", inclusive="left")}  # fmt: skip
-    if set(lists) != expected:
-        raise RuntimeError("the saved watchlists don't cover every development month")
-    coins = sorted({coin for members in lists.values() for coin in members} | {BTC})
-    bad_candles = load_excluded_candles()
-    candles = load_history_candles(engine, coins, scope, bad_candles)
-    funding = load_history_funding(engine, coins, scope)
-    empty = [coin for coin in coins if candles[coin].empty or funding[coin].rates.empty]
-    if empty:
-        raise RuntimeError(f"no candles or funding for {', '.join(empty)}")
+    history = load_history(engine)
+    scope, lists, coins = development_scope(), history.lists, history.coins
+    bad_candles, candles, funding = history.bad_candles, history.candles, history.funding
 
     excluded = [item.day for item in config.open_interest.excluded_days]
     interest = OpenInterestReader(engine, exchange, excluded).load(scope)
@@ -113,12 +99,7 @@ def develop(engine, config: AppConfig, code: CodeVersion) -> Path:  # noqa: ANN0
 
     data_hash = data_fingerprint(candles, funding)
     sources = [
-        _source("15m candles (30m, 1h and 4h are built from them)", candles),
-        DataSource(
-            "Funding settlements", "data.binance.vision monthly fundingRate",
-            min(h.rates.index[0] for h in funding.values()),
-            max(h.rates.index[-1] for h in funding.values()),
-        ),
+        *history.sources(),
         DataSource(
             f"Open interest ({len(oi_symbols)} listed coins)",
             "verified archive and Binance API, 30m, lagged 15 minutes",
@@ -132,7 +113,7 @@ def develop(engine, config: AppConfig, code: CodeVersion) -> Path:  # noqa: ANN0
         block_alt_longs=config.regime.block_alt_longs_in_btc_downtrend,
         open_interest=interest, oi_symbols=oi_symbols,
     )  # fmt: skip
-    del candles
+    del candles, history
 
     info = RunInfo(
         rules=code.rules,
@@ -141,14 +122,17 @@ def develop(engine, config: AppConfig, code: CodeVersion) -> Path:  # noqa: ANN0
             "commit": code.commit,
             "data": data_hash,
             "oi_data": interest.fingerprint(),
-            "watchlists": _lists_hash(lists),
+            "watchlists": lists_fingerprint(lists),
             "data_until": scope.end.isoformat(),
         },
     )
     study = Study(data, config.backtest, trials, info, frozenset(oi_symbols))
     studies = [study.run(strategy) for strategy in strategies]
     test_start, test_end = study.folds[0].test.start, study.folds[-1].test.end
-    holds = _holds(data, lists, config, test_start, test_end)
+    holds = run_holds(
+        data.markets, lists, config.backtest, test_start, test_end, trials,
+        rules=info.rules, settings=info.settings, details=info.details,
+    )  # fmt: skip
 
     extra, api_source, api_hash = _always_included(
         engine, config, studies, trials, info
@@ -227,36 +211,6 @@ def _two_runs() -> list[str]:
         '"Comparing the two runs", near the end, shows both runs\' results.',
         "",
     ]
-
-
-def _source(name: str, candles: Mapping[str, pd.DataFrame]) -> DataSource:
-    return DataSource(
-        name,
-        "data.binance.vision monthly klines",
-        min(frame.index[0] for frame in candles.values()),
-        max(frame.index[-1] for frame in candles.values()),
-    )
-
-
-def _lists_hash(lists: Mapping[date, Sequence[str]]) -> str:
-    content = repr([(month.isoformat(), list(lists[month])) for month in sorted(lists)])
-    return hashlib.sha256(content.encode()).hexdigest()
-
-
-def _holds(
-    data: Dataset,
-    lists: Mapping[date, Sequence[str]],
-    config: AppConfig,
-    start: pd.Timestamp,
-    end: pd.Timestamp,
-) -> dict[str, HoldResult]:
-    first = {min(m for m in lists if pd.Timestamp(m, tz="UTC") >= start): [BTC]}
-    return {
-        "BTC": buy_and_hold(data.markets, first, config.backtest, start, end),
-        "Each month's watchlist, equal amounts": buy_and_hold(
-            data.markets, lists, config.backtest, start, end
-        ),
-    }
 
 
 def _always_included(
