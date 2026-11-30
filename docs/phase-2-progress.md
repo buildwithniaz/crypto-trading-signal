@@ -28,7 +28,7 @@ Read this first when resuming, then the approved plan in
 | 6. Metrics, trial log and report, including trades per week | Done (details below) |
 | 7. Setups B and C | Done (details below) |
 | 8. Past watchlists: daily data, **checkpoint**, then 15m data | Done (details below) |
-| 9. Walk-forward, baselines and development report | **Fix and rerun approved, not started.** The first run is invalid. Start at "NEXT: fix both bugs and rerun step 9" |
+| 9. Walk-forward, baselines and development report | **Rerun done: no edge found. Waiting for the user's review.** The buy-and-hold results are invalid because of a new bug. Start at "Step 9: second run" |
 | 10. Review, then the holdout if approved | Not started |
 
 ## Step notes
@@ -374,8 +374,7 @@ gap, even if the archive has it. Then start step 9.
 
 ### Step 9: first run, INVALID (30 November 2026)
 
-The user has approved the fixes and a rerun (see the next section). The holdout
-hasn't been opened.
+This was followed by the second run (see below). The holdout hasn't been opened.
 
 **What ran**
 - `signalbot develop` at commit `d1efd24` ran 378 logged backtests, and all of them
@@ -407,7 +406,7 @@ hasn't been opened.
 - `_Account.settle` handles every coin's funding, even coins it doesn't hold. Zero
   coins x a missing price gives `nan`. No strategy backtest uses this code.
 
-**Fixes:** approved, but not made yet. See "NEXT: fix both bugs and rerun step 9".
+**Fixes:** made in `15ba070`. See "Step 9: second run".
 
 **Checked and fine**
 - **Training trades:** main training used 22 variants in 13 windows, with 92-1,216
@@ -420,141 +419,70 @@ hasn't been opened.
 - **DOT or SUI:** in this invalid run, B-30m made 2 DOT trades in December 2023. No
   other strategy traded either coin that month.
 
-### NEXT: fix both bugs and rerun step 9 (approved 30 November 2026)
+### Step 9: second run (30 November 2026)
 
-**START HERE in a new session.** Nothing in this section has been done yet.
+**START HERE in a new session. STOP: the user needs to review this first.** The
+holdout isn't approved, and nothing from it has been used. **Don't fix the
+buy-and-hold bug or run anything else without asking.** The approved plan for this
+run is in `463a0f3`.
 
-**The user's decision**
-- Fix both bugs as proposed and rerun step 9. Count all 88 variants again, for **176
-  rule variants in total**. Don't change how they're counted.
-- **Don't change any setups, filters, settings or promotion rules.**
-- Add a diagnostic section to the new report (part 3).
-- **Stop for the user's review before the holdout. The holdout isn't approved.**
+**Done**
+- **Commits:** `d14018a` has the result hashes and the archived first report.
+  `15ba070` has both fixes, their tests and the report changes. All 1,191 tests
+  passed and none were skipped (3 opt-in live tests not run). `ffede71` has the
+  run's original report and log.
+- **Slippage fix:** fills use the latest known conditions from before the fill
+  (`fill_atr` and `fill_volume`). If the fill candle's true range is unknown,
+  `bar_range` is estimated from the last traded close. It's only estimated once
+  ATR has been known, so fills without any known conditions keep the 50% limit.
+  If only the earlier values are unknown, a fill still uses its own candle's
+  values, as before. **Entry decisions haven't changed.**
+- **Buy-and-hold fix:** it skips funding for coins it doesn't hold, and refuses
+  results that aren't finite numbers.
+- **Tests:** results without missing candles match the `d1efd24` hashes exactly
+  (`test_unchanged_results.py`). Putting the old slippage bug back made 19 tests
+  fail, and putting the old funding bug back made 1 test fail.
+- **Report:** it has the cost diagnostic, checks for extreme fills, and a comparison
+  of both runs (`research/compare_runs.py`). Every training score from both runs is in
+  `phase-2-development-report-training-scores.csv`.
 
-**0. Before changing code**
-- Start the database with `docker compose up -d --wait`. Check that nothing is
-  uncommitted, and that `TrialLog(TRIAL_LOG).counts()` gives 115 variants, 379 runs and
-  0 failed, with 88 from `rule_variants`.
-- Save fixed SHA-256 hashes of every trade, skipped signal and equity value. Use
-  made-up data **without missing candles**, and the code at `d1efd24`. Cover normal,
-  delayed, no portfolio limits, and the approved 0.2R cost rule. Don't use Python's
-  `hash()`, because it changes each time Python starts.
-- Keep the first report as `docs/phase-2-development-report-run1-invalid.md`, with its
-  charts in `docs/phase-2-development-report-run1-invalid-charts/`. Update its image
-  links and keep its INVALID notice. `signalbot develop` overwrites the original.
-  The original, without the notice, is in `70b951a`.
+**Result: no edge found. All five strategies were rejected.**
+- The second run had 378 tests and no failures. There are now **176 rule variants**,
+  758 runs (including a replay of each run) and 230 logged variants.
 
-**1. Slippage fix** (`backtest/market.py` and `backtest/costs.py`)
-- Only change `fill_slippage`. **Leave `expected_slippage`, `past_atr` and
-  `past_volume` as they are.** If conditions are unknown when deciding on an entry,
-  it must still be refused.
-- **Earlier conditions:** if ATR or volume is unknown just before the fill, use its
-  latest known value from **before the fill**. Build these values from the coin's
-  whole feature table before limiting it to the backtest's dates, so history from
-  before the first date counts too. Never fill backwards.
-- **Fill candle's range:** only if its true range is unknown, use the largest of
-  `high - low`, `abs(high - last traded close)` and `abs(low - last traded close)`,
-  divided by the fill candle's close. That last close must be from before the fill
-  candle, including history from before the first date. If there isn't one, use only
-  `high - low`. If the true range is known, don't change it.
-- Still use the higher ATR/range and the lower volume. Keep the formula, its settings,
-  the stress multiplier, the 50% limit and the 3x slippage for halted trades. If a
-  condition has never been known, keep the 50% limit.
-- Buy-and-hold also uses `fill_slippage`, so it gets this fix too.
-- **Tests:**
-    - Exits after one missing candle, and after several. Cover longs and shorts,
-      stops that were gapped past, and time exits.
-    - A case like WIF: a short with five missing candles and an exit on the next one.
-      Slippage must match a hand calculation and be nowhere near 50%.
-    - Known values from before the backtest's first date, and values that were never
-      known (still 50%).
-    - Only the ATR, only the volume or only the range is unknown.
-    - Entries with unknown conditions are still refused.
-    - Later data can't change the fill. Also test that a version that fills backwards
-      is caught.
-    - Put the old bug back temporarily, and check that the new tests fail.
-    - **The hashes from part 0 must match exactly.**
+| Strategy | Trades | Gross R | Net R |
+|---|---|---|---|
+| A-1h | 0 | - | - |
+| B-30m | 95 | -0.054 | -0.295 |
+| B-1h | 390 (was 206) | +0.038 | -0.096 (was -0.242) |
+| C-30m | 0 | - | - |
+| C-1h | 0 | - | - |
 
-**2. Buy-and-hold fix** (`research/buyhold.py`)
-- `_Account.settle` must skip coins that aren't held.
-- Refuse any equity, cost or funding value that isn't a finite number.
-- **Tests:** a coin that starts trading late and has funding from earlier (this gave
-  `nan`), and a check that a non-finite result is refused. Add a late-starting coin
-  to the full-report test, because its `nan` check missed this.
+- **The first run's bug changed a choice.** B-1h now trades period 6, because its
+  training result went from -0.033R to +0.0045R. The report explains every change.
+- **Training, not evidence of an edge:** 141 of 286 main results are above 0 before
+  costs, and 6 are above 0 after costs.
+- **Every check on the strategy results passed,** including an exact replay. No fill
+  was above 5.6%. The report's last section has the details.
 
-**3. Diagnostic section: do costs remove a raw edge?** (requested by the user)
-- For each strategy, show **gross R before costs, net R after costs**, and the average
-  fees, slippage and funding per trade. Also show the trade count.
-  Check that `net = gross - slippage - fees + funding`. Funding can be negative
-  (paid) or positive (received), so keep its sign.
-- **Test trades:** show the main walk-forward results for each strategy. If a strategy
-  has no test trades, show that and don't show zeros.
-- **Training trades:** also show these, or strategies without test trades would have
-  nothing to show. In the first run, that was A-1h, C-30m and C-1h. For each variant
-  and training window, record gross R, slippage, fees and funding with the existing
-  net result. Save them in the trial log, from the same backtests, with no extra runs.
-  Show each variant separately, then a summary for each strategy.
-- **Training windows overlap**, so the same trades can be counted more than once. Show
-  averages across windows, the range, and how many windows are positive before and
-  after costs. Don't add up trades across windows or show 95% ranges. Label them as
-  **training results, not evidence of an edge**.
-- **`choose` must keep using only the net result and trade count.** Test that changing
-  any diagnostic value never changes a choice. Nothing here can affect a promotion
-  rule.
-- **Say in the report:** gross R uses the trades that were taken after the approved
-  cost rule and position limits. Targets also depend on the actual entry price, which
-  includes slippage. So it isn't a separate backtest without costs. A positive gross
-  result isn't an edge that can be traded, and 176 variants can look good by luck.
-  Don't suggest changes to make a strategy pass.
+**New bug, not fixed: buy-and-hold uses leverage**
+- `_Account.settle` pays funding from cash, even if cash goes below zero. Nothing is
+  sold to cover it. BTC's lowest cash is -$6,114, and its exposure reaches 1.35x. The
+  watchlist reaches 1.04x, but it's rebalanced every month. **Both baselines are
+  invalid, and the report says so.** Strategy results don't use this code.
+- **Why tests missed it:** they check that buying doesn't borrow, but not funding.
 
-**4. Show both runs in the new report**
-- Add a section that explains both bugs, the fix, when it was made (**after seeing the
-  results**), and that it could improve them. Say that all 88 variants were counted
-  again. Link to the first report.
-- Explain that the header's variant count also includes test procedures, such as
-  random entries, so it's higher than the 176 rule variants.
-- Compare the runs using the trial log, not numbers typed by hand. `details.commit`
-  starting with `d1efd24` is the first run. **Leave out its replay**
-  (`details.purpose` starts with "diagnostic replay"). Show changes in:
-    - every training score, with a summary of how many changed and the largest changes
-    - every chosen variant, including the final ones
-    - test results, delayed entry, 2x and 3x slippage, no portfolio limits, random-entry
-      thresholds, filter comparisons, and always-included coins
-- The log doesn't include promotion decisions, so recalculate any it has enough data
-  for. Take the rest from the first report, and say so. Explain every change that the
-  fix caused, and say if a cause isn't known. Always show both runs, even if nothing
-  changed.
-- Small label fix: the random-entry table has two columns called "Strategy". Rename
-  the second one to "Strategy expectancy".
-
-**5. Test, commit and run**
-1. Finish **all** code and report changes before any real run. Any later change to
-   the rule code counts every variant again.
-2. Run the full tests (about 8-12 minutes, database running, none skipped). Commit
-   only if they pass, and check that `config/excluded_candles.csv` is in Git. Nothing
-   can be uncommitted, or the run will refuse to start.
-3. Run `uv run signalbot develop` in the background. It should take about 35 minutes.
-   Save its own exit code, because a later `tail` command can hide a failure. If it
-   fails, keep and commit the log, tell the user, and don't rerun without asking.
-
-**6. Check before reporting any result**
-- Every run finished. There are **176 rule variants**, the new run has one commit and
-  one settings fingerprint, and the settings fingerprint matches the first run's.
-  `data_until` must be 2026-09-01 00:00 UTC. The data, OI and watchlist fingerprints
-  must also match (`5fabf7026936`, `9f724dc678e7` and `844a2078fc74`).
-- Look for `nan` and sudden equity drops in the report and all five charts. The
-  largest trade losses and highest slippage must make sense. **No fill may have
-  slippage near 50%** unless its conditions were never known. This needs individual
-  trades, so log any replay in the trial log and check that it matches exactly.
-- Check how many random simulations didn't match the trade count (635 of 1,000 for
-  B-30m and 697 of 1,000 for B-1h in the invalid run). Say how this limits the
-  comparison. Don't change the method.
-- Gross minus costs equals net in every diagnostic row.
-- If there's another bug that could affect results, mark the report invalid, commit
-  the evidence, and ask the user before fixing it.
-- Update this note and commit it with the report, charts and log. Then **STOP for the
-  user's review before the holdout.** Report the result plainly, even if no edge is
-  found.
+**The user needs to decide:**
+1. **How should buy-and-hold be fixed?** *Recommended: sell just enough to keep
+   exposure at 1x or less, with normal costs. Then rerun only buy-and-hold, log it
+   separately, and add it to the report.* This needs a new command. Running
+   `signalbot develop` would count all 88 variants again (264 in total), even though
+   strategy results can't change. The saved buy-and-hold hash will change, and that
+   must be explained. The backtest hashes must not change.
+2. **Should the five strategies stay rejected, with the holdout still locked?**
+   *Recommended: yes.* None passed the development tests, so there's nothing to test
+   on the holdout. Don't change rules to make one pass. A new idea needs its own plan,
+   and adds to the variant count.
 
 ## Open issues
 

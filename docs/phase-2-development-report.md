@@ -1,5 +1,20 @@
 # Phase 2 development report
 
+> **INVALID: don't use the buy-and-hold results in this report.**
+> This notice and "Checks after the run" at the end were added by hand. The rest
+> of the report is exactly what run 2 (commit `15ba070`) created.
+>
+> **The bug:** buy-and-hold says it doesn't use leverage, but it does. Funding
+> makes cash negative, and nothing is sold to cover it. BTC reaches 1.35x
+> exposure and is above 1x for 94.8% of candles. The watchlist reaches 1.04x.
+> **Both of those rows are invalid.** The bug was already there, but the first
+> run's `nan` hid it.
+>
+> **Strategy results and decisions don't use this code.** That includes random
+> entries, filter comparisons, promotion tests, and gross and net results. They
+> passed every check listed at the end. This is still not a fully valid report.
+> **The bug hasn't been fixed. The user needs to decide what to do.**
+
 > **Survivorship bias:** The main results use past watchlists, rebuilt each month using only earlier volume. They include coins that later faded or were delisted. Some bias can remain: contract types come from today's records (plus the user's decisions on five contracts), fees and rules are today's, and it covers only Binance USDT perpetuals. **The open interest groups cover only today's 21 coins, so they're still biased.** The always-included coins were chosen with hindsight, so they're reported separately.
 
 > **Warning:** **Some archive candles are unreliable.** 19 times are excluded for every coin, and 8 more candles for single coins. They count as missing. The full list is near the end.
@@ -1202,3 +1217,79 @@ The archive and the API differ at these times, and it isn't always clear which i
 - **Open interest:** `9f724dc678e7`
 - **Watchlists:** `844a2078fc74`
 - **API data for always-included coins:** `ffb4b023d1e0`
+
+## Checks after the run
+
+*Added by hand after the run. These checks didn't change any code.*
+
+**The run and log**
+- All 378 tests finished, with one commit and one settings fingerprint. The settings,
+  data, open interest, watchlists and end date all match the first run.
+- The log then had 757 runs, 0 failures and **176 rule variants**. A B-1h replay was
+  logged afterwards, so there are now 758 runs. It didn't add a variant, and it
+  **matched exactly**: 390 trades, -0.09635R, and the same profit factor, drawdown
+  and highest slippage.
+- The report's header was written before the replay, so it still says 757 runs.
+
+**Slippage and equity**
+- **No fill came near 50%.** The highest in any of the 2,262 logged results with
+  trades was 5.6%, in B-30m's 3x slippage test. At normal slippage, it was 3.8%, in
+  training. Random entries include only each simulation's final trades.
+- B-1h's largest drop in one candle is $118. In the first run, it was $678.
+- **B-1h's sudden rise on 24 February 2025 is real.** Four shorts (WIF, ENA, ETH and
+  NEIRO) hit their targets from 14:45 to 22:15 UTC, for about $369 in total. Their
+  slippage was normal, and none filled straight after a missing candle. The largest
+  rise in one candle was $157.
+- All five charts were checked. A-1h, C-30m and C-1h are flat because they have no
+  trades. Only B-1h's chart changed from the first run.
+- No result in the report is `nan`.
+
+**Gross and net**
+- Gross minus costs, plus funding, matches net for all 2,222 logged training
+  results, including filter comparisons. The report's own check covers the 288 main
+  test and training results. Both match to within 0.0000000000000002R.
+
+**Why results changed**
+- **Training:** 150 of 2,222 scores changed, and all of them went up. **Only windows
+  with excluded candles changed.** The six windows without any have no changes. No
+  change is marked "Not known". Individual training trades aren't logged, so this
+  fits the fix but doesn't prove that it caused each change.
+- **Choices:** 3 of 505 changed, all for B-1h in test period 6 (the main test and two
+  unfiltered copies of it). `immediate-2.5R` went from -0.033R to **+0.0045R** in
+  training, with 385 trades both times. That's barely above 0, but the approved rule
+  accepts it. **So the first run's bug did change a variant choice.**
+- **B-1h test results** went from -0.242R (206 trades) to -0.096R (390 trades), for
+  two reasons:
+    - **The bug fix:** period 5 has the same number of trades (206) and the same
+      rounded gross result (-0.035R). Its average slippage fell from 0.163R to
+      0.093R, so it went from -0.242R to -0.172R. WIF is the only one of the 390
+      trades that filled straight after a missing candle. It went from -15.8R to
+      -1.316R, which is about 0.070R per trade. That explains almost all of this
+      change.
+    - **The new choice:** period 6 adds 184 trades at -0.012R, which brings the
+      average to -0.096R. **This isn't an improvement in the same trades.** Max
+      drawdown also got worse, from 23.9% to 27.7%.
+- **B-1h with the funding filter:** the choices and trade count (351) didn't change.
+  The result went from -0.259R to -0.218R, which fits the fix. Its individual trades
+  weren't checked.
+
+**Limits**
+- **Random entries:** 635 of 1,000 simulations for B-30m, and 797 of 1,000 for B-1h,
+  don't have the same number of trades as the strategy. So the 95th percentiles are
+  only approximate. Both strategies also fail other tests, so their decisions don't
+  depend on this.
+- **Gross results:** B-1h's +0.038R before costs is an average of -0.035R in period 5
+  and +0.120R in period 6. It comes from two test periods, has no 95% range, and is
+  -0.096R after costs. **It isn't evidence of an edge.**
+- **Always-included coins:** they have no trades, because no variant was chosen for
+  any test period from June 2025. They don't test anything in this run.
+
+**Buy-and-hold bug**
+
+| Baseline | Lowest cash ($) | Highest exposure | Median exposure | Candles above 1x |
+|---|---|---|---|---|
+| BTC | -6,114 | 1.352x | 1.119x | 94.8% |
+| Each month's watchlist | -963 | 1.037x | 0.995x | 18.1% |
+
+These are from the same backtest, which gave the same returns as the report. The
+corrected returns aren't known, because the fix hasn't been made.
