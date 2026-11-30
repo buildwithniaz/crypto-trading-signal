@@ -1,20 +1,5 @@
 # Phase 2 development report
 
-> **INVALID: don't use any results in this report, including "No edge found".**
-> This notice was added by hand after checking the first run (commit `d1efd24`).
-> The rest of the report is unchanged. It has two bugs:
->
-> 1. **Slippage after missing candles:** it can be 50% on the first candle after a
->    missing one, because the trading conditions are unknown. One B-1h trade lost
->    15.8R, including 14.6R from slippage. The same bug can affect training,
->    variant choices and random entries, so the decisions could change too.
-> 2. **Buy-and-hold:** its returns and funding show `nan`, so the whole table is
->    invalid.
->
-> The user has approved fixing both bugs and running step 9 again. At the time
-> of this note, neither has been done. See
-> [phase-2-progress.md](phase-2-progress.md).
-
 > **Survivorship bias:** The main results use past watchlists, rebuilt each month using only earlier volume. They include coins that later faded or were delisted. Some bias can remain: contract types come from today's records (plus the user's decisions on five contracts), fees and rules are today's, and it covers only Binance USDT perpetuals. **The open interest groups cover only today's 21 coins, so they're still biased.** The always-included coins were chosen with hindsight, so they're reported separately.
 
 > **Warning:** **Some archive candles are unreliable.** 19 times are excluded for every coin, and 8 more candles for single coins. They count as missing. The full list is near the end.
@@ -28,10 +13,21 @@
 - **Purpose:** Walk-forward tests before the holdout. Development results only.
 - **Period:** 2023-09-01 00:00 to 2026-09-01 00:00 UTC, not including the end
 - **Data as of:** 2026-09-01 00:00 UTC
-- **Generated:** 2026-11-30 09:33 UTC
-- **Code:** commit `d1efd243a12f`, rules `0b783b63146d`
+- **Generated:** 2026-11-30 11:19 UTC
+- **Code:** commit `15ba070f0fae`, rules `4f6ff7b6cc4f`
 - **Settings:** `af7ca9e0d7d4`. **Data:** `5fabf7026936`.
-- **Variants tried so far:** 115, in 378 runs (0 failed or unfinished). **The more variants are tried, the more likely it is that one looks good by luck.** The 95% ranges below don't correct for this.
+- **Variants tried so far:** 230, in 757 runs (0 failed or unfinished). **The more variants are tried, the more likely it is that one looks good by luck.** The 95% ranges below don't correct for this.
+
+## This is the second run
+
+**The first run was invalid** (commit `d1efd24`). [Its report](phase-2-development-report-run1-invalid.md) is kept, with a notice. It had two bugs:
+
+1. **Slippage after missing candles:** on the first candle after a missing one, conditions just before the fill were unknown. The code then used its 50% safety limit as if it were real slippage. One B-1h trade lost 15.8R, including 14.6R from slippage. Training, variant choices and random entries could also be affected.
+2. **Buy-and-hold:** funding for coins it didn't hold could turn the whole result into `nan`. No strategy backtest uses that code.
+
+**The fixes:** for fills only, unknown conditions now use their latest known values from before the fill. If the fill candle's range is unknown, it's measured from the last traded close before that candle. If no ATR has ever been known, the range isn't estimated, so a fill that had the 50% limit for that reason still does. **Entry decisions haven't changed:** unknown conditions still stop an entry. Buy-and-hold now ignores funding for coins it doesn't hold, and refuses any result that isn't a finite number. It also uses the same slippage fix.
+
+**These fixes were made after seeing the first run's results, and the slippage fix could improve them.** So all 88 rule variants were counted again, for 176 in total. No setups, filters, settings or promotion rules changed. "Comparing the two runs", near the end, shows both runs' results.
 
 ## Result
 
@@ -41,11 +37,11 @@
 |---|---|---|---|---|
 | A-1h | **Rejected** | 0 | - | Expectancy above 0 after all costs; Profit factor of at least 1.2; At least 100 trades; Positive in at least 7 of 12 folds; Beats the 95th percentile of random entries; Expectancy above 0 with entry 15 minutes later; A final variant qualifies using the last 6 months before the holdout |
 | B-30m | **Rejected** | 95 | -0.295R | Expectancy above 0 after all costs; Profit factor of at least 1.2; At least 100 trades; Positive in at least 7 of 12 folds; Beats the 95th percentile of random entries; Expectancy above 0 with entry 15 minutes later; A final variant qualifies using the last 6 months before the holdout |
-| B-1h | **Rejected** | 206 | -0.242R | Expectancy above 0 after all costs; Profit factor of at least 1.2; Positive in at least 7 of 12 folds; Beats the 95th percentile of random entries; Expectancy above 0 with entry 15 minutes later; A final variant qualifies using the last 6 months before the holdout |
+| B-1h | **Rejected** | 390 | -0.096R | Expectancy above 0 after all costs; Profit factor of at least 1.2; Positive in at least 7 of 12 folds; Beats the 95th percentile of random entries; Expectancy above 0 with entry 15 minutes later; A final variant qualifies using the last 6 months before the holdout |
 | C-30m | **Rejected** | 0 | - | Expectancy above 0 after all costs; Profit factor of at least 1.2; At least 100 trades; Positive in at least 7 of 12 folds; Beats the 95th percentile of random entries; Expectancy above 0 with entry 15 minutes later; A final variant qualifies using the last 6 months before the holdout |
 | C-1h | **Rejected** | 0 | - | Expectancy above 0 after all costs; Profit factor of at least 1.2; At least 100 trades; Positive in at least 7 of 12 folds; Beats the 95th percentile of random entries; Expectancy above 0 with entry 15 minutes later; A final variant qualifies using the last 6 months before the holdout |
 
-**88 rule variants** were tried, including the funding and OI filters. With that many, some can look good just by luck.
+**176 rule variants** were tried, including the funding and OI filters. With that many, some can look good just by luck. The variant count at the top is higher, because it also counts test procedures: walk-forward selection, random entries and always-included coins. Those aren't rule variants.
 
 ### Promotion tests
 
@@ -53,23 +49,23 @@ Every test must pass. The holdout test comes later, if it's approved.
 
 | Test | A-1h | B-30m | B-1h | C-30m | C-1h |
 |---|---|---|---|---|---|
-| Expectancy above 0 after all costs | **Fail**: none | **Fail**: -0.295R | **Fail**: -0.242R | **Fail**: none | **Fail**: none |
-| Profit factor of at least 1.2 | **Fail**: none | **Fail**: 0.62 | **Fail**: 0.69 | **Fail**: none | **Fail**: none |
-| At least 100 trades | **Fail**: 0 | **Fail**: 95 | Pass: 206 | **Fail**: 0 | **Fail**: 0 |
+| Expectancy above 0 after all costs | **Fail**: none | **Fail**: -0.295R | **Fail**: -0.096R | **Fail**: none | **Fail**: none |
+| Profit factor of at least 1.2 | **Fail**: none | **Fail**: 0.62 | **Fail**: 0.86 | **Fail**: none | **Fail**: none |
+| At least 100 trades | **Fail**: 0 | **Fail**: 95 | Pass: 390 | **Fail**: 0 | **Fail**: 0 |
 | Positive in at least 7 of 12 folds | **Fail**: 0 of 12 | **Fail**: 0 of 12 | **Fail**: 0 of 12 | **Fail**: 0 of 12 | **Fail**: 0 of 12 |
-| Beats the 95th percentile of random entries | **Fail**: none compared with none | **Fail**: -0.295R compared with +0.035R | **Fail**: -0.242R compared with +0.004R | **Fail**: none compared with none | **Fail**: none compared with none |
-| Expectancy above 0 with entry 15 minutes later | **Fail**: none | **Fail**: -0.585R | **Fail**: -0.225R | **Fail**: none | **Fail**: none |
+| Beats the 95th percentile of random entries | **Fail**: none compared with none | **Fail**: -0.295R compared with +0.035R | **Fail**: -0.096R compared with -0.001R | **Fail**: none compared with none | **Fail**: none compared with none |
+| Expectancy above 0 with entry 15 minutes later | **Fail**: none | **Fail**: -0.585R | **Fail**: -0.061R | **Fail**: none | **Fail**: none |
 | A final variant qualifies using the last 6 months before the holdout | **Fail**: none | **Fail**: none | **Fail**: none | **Fail**: none | **Fail**: none |
 
 ### Random entries
 
-Each simulation uses the same coins, folds, directions, regimes and number of trades where possible, with the same exits, costs and portfolio limits. Entry times are random. Stop distances come from the strategy's own trades. "Different trade count" shows how many simulations couldn't match the strategy's number of trades.
+Each simulation uses the same coins, folds, directions, regimes and number of trades where possible, with the same exits, costs and portfolio limits. Entry times are random. Stop distances come from the strategy's own trades. "Different trade count" shows how many simulations couldn't match the strategy's number of trades. **They're still included.** If there are many, the percentile comes partly from runs with different trade counts, so it's only an approximate comparison.
 
-| Strategy | Strategy | Random median | Random 95th percentile | Random runs it beat | Different trade count |
+| Strategy | Strategy expectancy | Random median | Random 95th percentile | Random runs it beat | Different trade count |
 |---|---|---|---|---|---|
 | A-1h | - | - | - | - | - |
 | B-30m | -0.295R | -0.189R | +0.035R | 20.8% | 635 of 1000 |
-| B-1h | -0.242R | -0.141R | +0.004R | 15.5% | 697 of 1000 |
+| B-1h | -0.096R | -0.098R | -0.001R | 51.1% | 797 of 1000 |
 | C-30m | - | - | - | - | - |
 | C-1h | - | - | - | - | - |
 
@@ -79,13 +75,115 @@ This uses the same period, fees, slippage and funding, without leverage. Costs a
 
 |  | Total return | Max drawdown | Fees and slippage ($) | Funding ($) |
 |---|---|---|---|---|
-| BTC | +nan% | 5.1% | 33 | +nan |
-| Each month's watchlist, equal amounts | +nan% | 8.4% | 28 | +nan |
+| BTC | +140.1% | 61.7% | 33 | -6,155 |
+| Each month's watchlist, equal amounts | -25.1% | 82.4% | 437 | -795 |
 | A-1h | +0.0% | - | - | - |
 | B-30m | -13.5% | 14.5% | - | - |
-| B-1h | -23.0% | 23.9% | - | - |
+| B-1h | -18.5% | 27.7% | - | - |
 | C-30m | +0.0% | - | - | - |
 | C-1h | +0.0% | - | - | - |
+
+## Do costs remove a raw edge?
+
+This section is only a diagnostic. **Nothing here chooses a variant or affects a promotion rule.**
+
+`net = gross - slippage - fees + funding`. Every value is the average R per trade. Negative funding means paid, and positive means received.
+
+**Check:** **Pass**. The formula was checked on all 288 test and training results with trades. The largest difference was 1.1e-16R.
+
+How to read it:
+
+- **This isn't a separate backtest without costs.** It only uses trades that were taken after the approved 0.2R cost rule and the position limits. Trades that were skipped because of costs aren't included.
+- **Costs still affect gross R.** Targets depend on the actual entry price, which includes slippage. So changing costs can change when a trade exits.
+- **A positive gross result isn't an edge that can be traded.** With this many variants, some will look good by luck. Only the net result counts.
+
+### Test trades
+
+These are the main walk-forward results. The costs are averages per trade.
+
+| Strategy | Trades | Gross R | Slippage (R) | Fees (R) | Funding (R) | Net R | Before and after costs |
+|---|---|---|---|---|---|---|---|
+| A-1h | 0 (no test trades) | - | - | - | - | - | - |
+| B-30m | 95 | -0.054R | 0.184 | 0.058 | +0.001 | -0.295R | Not above 0 even before costs |
+| B-1h | 390 | +0.038R | 0.090 | 0.044 | -0.000 | -0.096R | Above 0 before costs only |
+| C-30m | 0 (no test trades) | - | - | - | - | - | - |
+| C-1h | 0 (no test trades) | - | - | - | - | - | - |
+
+### Training trades
+
+> **These are training results, not evidence of an edge.** They only give strategies without test trades something to show. Windows overlap and variants can share trades, so the same trade can be counted many times. Trades are never added up across windows, and there are no 95% ranges.
+
+Each variant has 13 training windows: one for each of the 12 test periods, and one for the final choice. Each value is the average of its windows' results, so every window counts equally, however many trades it has. Windows without trades are left out, and the number of windows shows this. Funding and OI filters aren't used. The trial log has every window's values.
+
+**Summary for each strategy,** across every variant and window. Each variant in a window counts as one result:
+
+| Strategy | Results with trades | Trades in each window | Gross R | Slippage (R) | Fees (R) | Funding (R) | Net R |
+|---|---|---|---|---|---|---|---|
+| A-1h | 78 of 78 | 441 to 890 | +0.014R | 0.106 | 0.055 | -0.001 | -0.148R |
+| B-30m | 52 of 52 | 92 to 749 | +0.004R | 0.135 | 0.060 | -0.001 | -0.192R |
+| B-1h | 52 of 52 | 103 to 427 | +0.017R | 0.115 | 0.055 | -0.003 | -0.156R |
+| C-30m | 52 of 52 | 445 to 1216 | -0.012R | 0.134 | 0.062 | -0.001 | -0.209R |
+| C-1h | 52 of 52 | 417 to 881 | -0.020R | 0.121 | 0.059 | -0.001 | -0.201R |
+
+| Strategy | Gross R range | Gross above 0 | Net R range | Net above 0 |
+|---|---|---|---|---|
+| A-1h | -0.093 to +0.127 | 45 of 78 | -0.275 to -0.028 | 0 of 78 |
+| B-30m | -0.164 to +0.215 | 31 of 52 | -0.370 to +0.013 | 1 of 52 |
+| B-1h | -0.258 to +0.237 | 30 of 52 | -0.461 to +0.096 | 5 of 52 |
+| C-30m | -0.115 to +0.146 | 18 of 52 | -0.312 to -0.049 | 0 of 52 |
+| C-1h | -0.129 to +0.130 | 17 of 52 | -0.317 to -0.068 | 0 of 52 |
+
+**Each variant:**
+
+| Strategy | Variant | Windows with trades | Trades in each window | Gross R | Slippage (R) | Fees (R) | Funding (R) | Net R |
+|---|---|---|---|---|---|---|---|---|
+| A-1h | ema20-1.5R | 13 of 13 | 612 to 762 | +0.001R | 0.105 | 0.054 | -0.001 | -0.160R |
+| A-1h | ema20-2.5R | 13 of 13 | 560 to 660 | +0.023R | 0.107 | 0.054 | -0.001 | -0.140R |
+| A-1h | ema50-1.5R | 13 of 13 | 476 to 632 | +0.001R | 0.106 | 0.056 | -0.001 | -0.161R |
+| A-1h | ema50-2.5R | 13 of 13 | 441 to 587 | +0.029R | 0.108 | 0.056 | -0.001 | -0.136R |
+| A-1h | vwap-1.5R | 13 of 13 | 715 to 890 | +0.005R | 0.105 | 0.054 | -0.001 | -0.155R |
+| A-1h | vwap-2.5R | 13 of 13 | 624 to 760 | +0.025R | 0.106 | 0.054 | -0.002 | -0.137R |
+| B-30m | immediate-1.5R | 13 of 13 | 492 to 749 | -0.008R | 0.124 | 0.061 | -0.001 | -0.195R |
+| B-30m | immediate-2.5R | 13 of 13 | 464 to 689 | -0.020R | 0.122 | 0.062 | -0.001 | -0.205R |
+| B-30m | retest-1.5R | 13 of 13 | 92 to 237 | +0.012R | 0.148 | 0.059 | +0.000 | -0.195R |
+| B-30m | retest-2.5R | 13 of 13 | 92 to 230 | +0.033R | 0.146 | 0.059 | -0.001 | -0.172R |
+| B-1h | immediate-1.5R | 13 of 13 | 318 to 427 | +0.026R | 0.102 | 0.051 | -0.002 | -0.129R |
+| B-1h | immediate-2.5R | 13 of 13 | 298 to 396 | +0.051R | 0.102 | 0.050 | -0.003 | -0.104R |
+| B-1h | retest-1.5R | 13 of 13 | 104 to 213 | +0.006R | 0.128 | 0.058 | -0.003 | -0.183R |
+| B-1h | retest-2.5R | 13 of 13 | 103 to 208 | -0.016R | 0.128 | 0.059 | -0.003 | -0.206R |
+| C-30m | same-bar-1.5R | 13 of 13 | 457 to 790 | -0.021R | 0.136 | 0.062 | -0.001 | -0.220R |
+| C-30m | same-bar-2.5R | 13 of 13 | 445 to 772 | -0.028R | 0.138 | 0.062 | -0.001 | -0.230R |
+| C-30m | within-3-1.5R | 13 of 13 | 630 to 1216 | -0.002R | 0.130 | 0.062 | -0.001 | -0.195R |
+| C-30m | within-3-2.5R | 13 of 13 | 580 to 1172 | +0.004R | 0.132 | 0.062 | -0.001 | -0.191R |
+| C-1h | same-bar-1.5R | 13 of 13 | 424 to 619 | -0.024R | 0.122 | 0.059 | -0.001 | -0.206R |
+| C-1h | same-bar-2.5R | 13 of 13 | 417 to 612 | -0.052R | 0.123 | 0.059 | -0.001 | -0.235R |
+| C-1h | within-3-1.5R | 13 of 13 | 581 to 881 | +0.002R | 0.118 | 0.059 | -0.001 | -0.175R |
+| C-1h | within-3-2.5R | 13 of 13 | 551 to 817 | -0.008R | 0.120 | 0.059 | -0.001 | -0.188R |
+
+| Strategy | Variant | Gross R range | Gross above 0 | Net R range | Net above 0 |
+|---|---|---|---|---|---|
+| A-1h | ema20-1.5R | -0.090 to +0.089 | 6 of 13 | -0.274 to -0.063 | 0 of 13 |
+| A-1h | ema20-2.5R | -0.053 to +0.127 | 8 of 13 | -0.240 to -0.028 | 0 of 13 |
+| A-1h | ema50-1.5R | -0.077 to +0.065 | 6 of 13 | -0.220 to -0.104 | 0 of 13 |
+| A-1h | ema50-2.5R | -0.093 to +0.127 | 9 of 13 | -0.236 to -0.055 | 0 of 13 |
+| A-1h | vwap-1.5R | -0.085 to +0.106 | 7 of 13 | -0.266 to -0.043 | 0 of 13 |
+| A-1h | vwap-2.5R | -0.088 to +0.107 | 9 of 13 | -0.275 to -0.044 | 0 of 13 |
+| B-30m | immediate-1.5R | -0.123 to +0.110 | 7 of 13 | -0.298 to -0.073 | 0 of 13 |
+| B-30m | immediate-2.5R | -0.142 to +0.113 | 4 of 13 | -0.316 to -0.066 | 0 of 13 |
+| B-30m | retest-1.5R | -0.164 to +0.130 | 9 of 13 | -0.370 to -0.080 | 0 of 13 |
+| B-30m | retest-2.5R | -0.125 to +0.215 | 11 of 13 | -0.332 to +0.013 | 1 of 13 |
+| B-1h | immediate-1.5R | -0.131 to +0.149 | 7 of 13 | -0.291 to +0.002 | 1 of 13 |
+| B-1h | immediate-2.5R | -0.149 to +0.237 | 9 of 13 | -0.312 to +0.096 | 2 of 13 |
+| B-1h | retest-1.5R | -0.176 to +0.194 | 8 of 13 | -0.369 to +0.009 | 1 of 13 |
+| B-1h | retest-2.5R | -0.258 to +0.229 | 6 of 13 | -0.461 to +0.045 | 1 of 13 |
+| C-30m | same-bar-1.5R | -0.115 to +0.146 | 3 of 13 | -0.312 to -0.049 | 0 of 13 |
+| C-30m | same-bar-2.5R | -0.103 to +0.132 | 2 of 13 | -0.301 to -0.064 | 0 of 13 |
+| C-30m | within-3-1.5R | -0.055 to +0.106 | 5 of 13 | -0.244 to -0.089 | 0 of 13 |
+| C-30m | within-3-2.5R | -0.072 to +0.065 | 8 of 13 | -0.257 to -0.146 | 0 of 13 |
+| C-1h | same-bar-1.5R | -0.084 to +0.087 | 3 of 13 | -0.259 to -0.095 | 0 of 13 |
+| C-1h | same-bar-2.5R | -0.129 to +0.066 | 3 of 13 | -0.317 to -0.120 | 0 of 13 |
+| C-1h | within-3-1.5R | -0.073 to +0.088 | 6 of 13 | -0.245 to -0.093 | 0 of 13 |
+| C-1h | within-3-2.5R | -0.102 to +0.130 | 5 of 13 | -0.275 to -0.068 | 0 of 13 |
 
 ## Data sources
 
@@ -104,7 +202,7 @@ All results are after fees, slippage and funding, unless marked as gross.
 |---|---|---|---|---|---|---|---|
 | A-1h, walk-forward (small sample) | 0 | 0.00 | - | - | - | - | - |
 | B-30m, walk-forward | 95 | 0.61 | 26.3% | -0.295 | -0.61 to +0.04 | -0.148% | 0.62 |
-| B-1h, walk-forward | 206 | 1.32 | 31.6% | -0.242 | -0.44 to -0.01 | -0.121% | 0.69 |
+| B-1h, walk-forward | 390 | 2.49 | 33.1% | -0.096 | -0.27 to +0.09 | -0.048% | 0.86 |
 | C-30m, walk-forward (small sample) | 0 | 0.00 | - | - | - | - | - |
 | C-1h, walk-forward (small sample) | 0 | 0.00 | - | - | - | - | - |
 
@@ -112,7 +210,7 @@ All results are after fees, slippage and funding, unless marked as gross.
 |---|---|---|---|---|---|---|---|
 | A-1h, walk-forward (small sample) | - | - | - | - | - | 0 | 0.0% |
 | B-30m, walk-forward | -0.054 | 0.184 | 0.058 | +0.001 | 14.5% | 15 | 1.5% |
-| B-1h, walk-forward | -0.035 | 0.163 | 0.044 | +0.000 | 23.9% | 12 | 4.9% |
+| B-1h, walk-forward | +0.038 | 0.090 | 0.044 | -0.000 | 27.7% | 20 | 8.9% |
 | C-30m, walk-forward (small sample) | - | - | - | - | - | 0 | 0.0% |
 | C-1h, walk-forward (small sample) | - | - | - | - | - | 0 | 0.0% |
 
@@ -126,10 +224,10 @@ The period is 156.6 weeks long. **Weeks without trades count too.** These are tr
 |---|---|---|
 | A-1h, walk-forward | 0 | 0.00 |
 | B-30m, walk-forward | 95 | 0.61 |
-| B-1h, walk-forward | 206 | 1.32 |
+| B-1h, walk-forward | 390 | 2.49 |
 | C-30m, walk-forward | 0 | 0.00 |
 | C-1h, walk-forward | 0 | 0.00 |
-| **All strategies** | **301** | **1.92** |
+| **All strategies** | **485** | **3.10** |
 
 ## A-1h, walk-forward
 
@@ -334,87 +432,105 @@ None.
 
 |  | Trades | Per week | Win rate | Expectancy (R) | 95% range (R) | Expectancy (% of equity) | Profit factor |
 |---|---|---|---|---|---|---|---|
-| long | 85 | 0.54 | 36.5% | +0.027 | -0.32 to +0.38 | +0.014% | 1.04 |
-| short | 121 | 0.77 | 28.1% | -0.431 | -0.75 to -0.09 | -0.216% | 0.51 |
+| long | 150 | 0.96 | 32.7% | -0.089 | -0.37 to +0.18 | -0.045% | 0.87 |
+| short | 240 | 1.53 | 33.3% | -0.101 | -0.37 to +0.15 | -0.050% | 0.85 |
 
 |  | Gross R | Slippage (R) | Fees (R) | Funding (R) | Max drawdown | Longest losing streak | Exposure |
 |---|---|---|---|---|---|---|---|
-| long | +0.161 | 0.087 | 0.044 | -0.003 | 6.4% | 7 | 2.4% |
-| short | -0.173 | 0.216 | 0.045 | +0.002 | 23.7% | 16 | 2.8% |
+| long | +0.044 | 0.086 | 0.043 | -0.004 | 8.7% | 13 | 4.0% |
+| short | +0.035 | 0.093 | 0.045 | +0.002 | 23.5% | 18 | 5.5% |
 
 ### Regime at the signal
 
 |  | Trades | Per week | Win rate | Expectancy (R) | 95% range (R) | Expectancy (% of equity) | Profit factor |
 |---|---|---|---|---|---|---|---|
-| RANGE | 206 | 1.32 | 31.6% | -0.242 | -0.44 to -0.01 | -0.121% | 0.69 |
+| RANGE | 390 | 2.49 | 33.1% | -0.096 | -0.27 to +0.09 | -0.048% | 0.86 |
 
 |  | Gross R | Slippage (R) | Fees (R) | Funding (R) | Max drawdown | Longest losing streak | Exposure |
 |---|---|---|---|---|---|---|---|
-| RANGE | -0.035 | 0.163 | 0.044 | +0.000 | 23.9% | 12 | 4.9% |
+| RANGE | +0.038 | 0.090 | 0.044 | -0.000 | 27.7% | 20 | 8.9% |
 
 ### Coin
 
 |  | Trades | Per week | Win rate | Expectancy (R) | 95% range (R) | Expectancy (% of equity) | Profit factor |
 |---|---|---|---|---|---|---|---|
-| 1000PEPEUSDT (small sample) | 12 | 0.08 | 25.0% | -0.583 | -1.12 to +0.35 | -0.291% | 0.31 |
+| 1000BONKUSDT (small sample) | 8 | 0.05 | 37.5% | -0.242 | -1.10 to +1.59 | -0.121% | 0.65 |
+| 1000PEPEUSDT (small sample) | 17 | 0.11 | 29.4% | -0.361 | -0.93 to +0.44 | -0.181% | 0.54 |
 | 1000SATSUSDT (small sample) | 10 | 0.06 | 10.0% | -0.970 | -1.13 to -0.73 | -0.485% | 0.03 |
-| 1000SHIBUSDT (small sample) | 5 | 0.03 | 20.0% | -0.254 | -1.11 to +0.89 | -0.127% | 0.65 |
-| AAVEUSDT (small sample) | 7 | 0.04 | 14.3% | -0.639 | -1.11 to +0.23 | -0.320% | 0.20 |
-| APTUSDT (small sample) | 2 | 0.01 | 0.0% | -1.099 | -1.16 to -1.04 | -0.550% | 0.00 |
-| AVAXUSDT (small sample) | 4 | 0.03 | 25.0% | -0.326 | -1.07 to +0.61 | -0.163% | 0.32 |
-| BNBUSDT (small sample) | 7 | 0.04 | 42.9% | +0.080 | -0.83 to +1.20 | +0.040% | 1.16 |
+| 1000SHIBUSDT (small sample) | 9 | 0.06 | 44.4% | +0.522 | -1.03 to +1.87 | +0.261% | 1.99 |
+| AAVEUSDT (small sample) | 9 | 0.06 | 11.1% | -0.733 | -1.10 to -0.02 | -0.367% | 0.14 |
+| ADAUSDT (small sample) | 9 | 0.06 | 55.6% | +0.732 | -0.43 to +2.18 | +0.366% | 3.30 |
+| APTUSDT (small sample) | 4 | 0.03 | 25.0% | -0.356 | -1.16 to +0.86 | -0.178% | 0.38 |
+| AVAXUSDT (small sample) | 13 | 0.08 | 46.2% | +0.376 | -0.43 to +1.20 | +0.188% | 1.78 |
+| BNBUSDT (small sample) | 12 | 0.08 | 41.7% | +0.005 | -0.70 to +0.82 | +0.003% | 1.01 |
 | BOMEUSDT (small sample) | 8 | 0.05 | 25.0% | -0.339 | -1.11 to +1.19 | -0.170% | 0.58 |
-| BTCUSDT (small sample) | 7 | 0.04 | 0.0% | -1.050 | -1.18 to -0.98 | -0.525% | 0.00 |
+| BTCUSDT (small sample) | 23 | 0.15 | 30.4% | -0.386 | -0.86 to +0.17 | -0.193% | 0.49 |
 | CRVUSDT (small sample) | 1 | 0.01 | 100.0% | +0.007 | - | +0.004% | undefined |
-| DOGEUSDT (small sample) | 7 | 0.04 | 71.4% | +0.866 | -0.02 to +2.40 | +0.433% | 3.80 |
-| ENAUSDT (small sample) | 5 | 0.03 | 60.0% | +0.731 | -1.08 to +1.66 | +0.365% | 2.71 |
-| ETHUSDT (small sample) | 9 | 0.06 | 44.4% | +0.317 | -0.97 to +1.44 | +0.159% | 1.57 |
-| FETUSDT (small sample) | 8 | 0.05 | 12.5% | -0.791 | -1.18 to -0.25 | -0.396% | 0.19 |
-| FTMUSDT (small sample) | 9 | 0.06 | 44.4% | +0.249 | -1.10 to +1.59 | +0.125% | 1.41 |
-| MEWUSDT (small sample) | 4 | 0.03 | 25.0% | -0.013 | -1.06 to +1.04 | -0.007% | 0.98 |
+| DOGEUSDT (small sample) | 14 | 0.09 | 50.0% | +0.292 | -0.43 to +1.16 | +0.146% | 1.61 |
+| ENAUSDT (small sample) | 14 | 0.09 | 35.7% | -0.093 | -0.95 to +0.81 | -0.047% | 0.86 |
+| ETHUSDT (small sample) | 17 | 0.11 | 47.1% | +0.497 | -0.21 to +1.20 | +0.249% | 2.00 |
+| FETUSDT (small sample) | 8 | 0.05 | 12.5% | -0.792 | -1.18 to -0.25 | -0.396% | 0.19 |
+| FTMUSDT (small sample) | 9 | 0.06 | 44.4% | +0.249 | -1.10 to +1.59 | +0.124% | 1.40 |
+| HBARUSDT (small sample) | 2 | 0.01 | 0.0% | -1.117 | -1.16 to -1.07 | -0.558% | 0.00 |
+| LINKUSDT (small sample) | 3 | 0.02 | 33.3% | +0.013 | -1.32 to +0.68 | +0.006% | 1.02 |
+| LTCUSDT (small sample) | 5 | 0.03 | 20.0% | -0.388 | -1.14 to +1.28 | -0.194% | 0.56 |
+| MEWUSDT (small sample) | 4 | 0.03 | 25.0% | -0.014 | -1.06 to +1.03 | -0.007% | 0.98 |
+| NEARUSDT (small sample) | 4 | 0.03 | 0.0% | -0.977 | - | -0.489% | 0.00 |
+| NEIROUSDT (small sample) | 3 | 0.02 | 66.7% | +1.231 | -1.11 to +2.46 | +0.615% | 4.33 |
 | NOTUSDT (small sample) | 2 | 0.01 | 50.0% | +0.631 | -1.11 to +2.37 | +0.315% | 2.13 |
-| ORDIUSDT (small sample) | 12 | 0.08 | 33.3% | -0.133 | -1.01 to +0.48 | -0.066% | 0.81 |
+| ORDIUSDT (small sample) | 13 | 0.08 | 30.8% | -0.129 | -0.88 to +0.43 | -0.064% | 0.80 |
 | PEOPLEUSDT (small sample) | 5 | 0.03 | 40.0% | -0.499 | -1.14 to +0.58 | -0.250% | 0.25 |
-| SAGAUSDT (small sample) | 4 | 0.03 | 25.0% | +0.227 | -0.22 to +0.67 | +0.113% | 1.60 |
-| SOLUSDT (small sample) | 12 | 0.08 | 33.3% | -0.157 | -1.04 to +0.62 | -0.078% | 0.77 |
-| SUIUSDT (small sample) | 11 | 0.07 | 27.3% | -0.173 | -0.95 to +0.39 | -0.086% | 0.77 |
-| TIAUSDT (small sample) | 9 | 0.06 | 33.3% | +0.086 | -1.09 to +1.21 | +0.043% | 1.12 |
+| SAGAUSDT (small sample) | 4 | 0.03 | 25.0% | +0.226 | -0.22 to +0.67 | +0.113% | 1.60 |
+| SOLUSDT (small sample) | 27 | 0.17 | 33.3% | -0.069 | -0.58 to +0.51 | -0.035% | 0.90 |
+| SUIUSDT (small sample) | 28 | 0.18 | 21.4% | -0.308 | -0.67 to +0.04 | -0.154% | 0.59 |
+| TIAUSDT (small sample) | 14 | 0.09 | 35.7% | +0.169 | -0.83 to +1.27 | +0.085% | 1.24 |
 | TONUSDT (small sample) | 3 | 0.02 | 33.3% | +0.065 | -1.18 to +2.43 | +0.032% | 1.09 |
-| TURBOUSDT (small sample) | 1 | 0.01 | 0.0% | -1.124 | - | -0.562% | 0.00 |
-| WIFUSDT (small sample) | 21 | 0.13 | 42.9% | -0.694 | -2.02 to +0.66 | -0.347% | 0.46 |
-| WLDUSDT (small sample) | 15 | 0.10 | 33.3% | +0.045 | -0.69 to +1.25 | +0.023% | 1.06 |
-| XRPUSDT (small sample) | 6 | 0.04 | 16.7% | -0.518 | -1.11 to +0.65 | -0.259% | 0.43 |
+| TURBOUSDT (small sample) | 1 | 0.01 | 0.0% | -1.126 | - | -0.563% | 0.00 |
+| UXLINKUSDT (small sample) | 5 | 0.03 | 40.0% | +0.307 | -1.09 to +2.48 | +0.154% | 1.46 |
+| WIFUSDT (small sample) | 29 | 0.19 | 34.5% | -0.190 | -0.72 to +0.42 | -0.095% | 0.73 |
+| WLDUSDT (small sample) | 27 | 0.17 | 29.6% | -0.047 | -0.51 to +0.52 | -0.023% | 0.93 |
+| XLMUSDT (small sample) | 5 | 0.03 | 40.0% | +0.237 | -1.06 to +1.97 | +0.119% | 1.37 |
+| XRPUSDT (small sample) | 21 | 0.13 | 33.3% | -0.193 | -0.85 to +0.51 | -0.097% | 0.73 |
 
 |  | Gross R | Slippage (R) | Fees (R) | Funding (R) | Max drawdown | Longest losing streak | Exposure |
 |---|---|---|---|---|---|---|---|
-| 1000PEPEUSDT (small sample) | -0.434 | 0.101 | 0.050 | +0.002 | 4.4% | 6 | 0.5% |
+| 1000BONKUSDT (small sample) | -0.119 | 0.088 | 0.035 | -0.001 | 1.7% | 3 | 0.3% |
+| 1000PEPEUSDT (small sample) | -0.208 | 0.106 | 0.049 | +0.002 | 4.4% | 6 | 0.7% |
 | 1000SATSUSDT (small sample) | -0.837 | 0.098 | 0.035 | -0.001 | 5.1% | 9 | 0.3% |
-| 1000SHIBUSDT (small sample) | -0.128 | 0.092 | 0.038 | +0.003 | 1.2% | 3 | 0.2% |
-| AAVEUSDT (small sample) | -0.490 | 0.102 | 0.044 | -0.002 | 3.0% | 6 | 0.4% |
-| APTUSDT (small sample) | -0.963 | 0.099 | 0.039 | +0.001 | 1.0% | 2 | 0.0% |
-| AVAXUSDT (small sample) | -0.211 | 0.061 | 0.044 | -0.010 | 1.3% | 3 | 0.3% |
-| BNBUSDT (small sample) | +0.245 | 0.089 | 0.074 | -0.002 | 1.3% | 2 | 0.5% |
-| BOMEUSDT (small sample) | -0.188 | 0.120 | 0.037 | +0.005 | 2.5% | 3 | 0.4% |
-| BTCUSDT (small sample) | -0.887 | 0.081 | 0.085 | +0.003 | 3.3% | 7 | 0.2% |
+| 1000SHIBUSDT (small sample) | +0.676 | 0.111 | 0.045 | +0.002 | 1.7% | 4 | 0.3% |
+| AAVEUSDT (small sample) | -0.597 | 0.092 | 0.042 | -0.002 | 3.9% | 8 | 0.5% |
+| ADAUSDT (small sample) | +0.875 | 0.099 | 0.041 | -0.003 | 0.8% | 2 | 0.5% |
+| APTUSDT (small sample) | -0.254 | 0.075 | 0.030 | +0.003 | 1.2% | 2 | 0.2% |
+| AVAXUSDT (small sample) | +0.522 | 0.087 | 0.052 | -0.007 | 1.3% | 3 | 0.7% |
+| BNBUSDT (small sample) | +0.151 | 0.081 | 0.064 | -0.001 | 1.4% | 2 | 0.7% |
+| BOMEUSDT (small sample) | -0.188 | 0.120 | 0.037 | +0.005 | 2.6% | 3 | 0.4% |
+| BTCUSDT (small sample) | -0.239 | 0.073 | 0.076 | +0.002 | 4.8% | 9 | 1.0% |
 | CRVUSDT (small sample) | +0.093 | 0.056 | 0.027 | -0.002 | 0.6% | 0 | 0.1% |
-| DOGEUSDT (small sample) | +1.006 | 0.089 | 0.048 | -0.003 | 1.4% | 1 | 0.4% |
-| ENAUSDT (small sample) | +0.826 | 0.069 | 0.024 | -0.003 | 0.9% | 1 | 0.3% |
-| ETHUSDT (small sample) | +0.475 | 0.087 | 0.070 | -0.001 | 1.2% | 2 | 0.4% |
-| FETUSDT (small sample) | -0.648 | 0.105 | 0.043 | +0.003 | 3.4% | 6 | 0.4% |
+| DOGEUSDT (small sample) | +0.426 | 0.084 | 0.047 | -0.002 | 2.2% | 6 | 0.6% |
+| ENAUSDT (small sample) | +0.015 | 0.076 | 0.027 | -0.006 | 3.7% | 6 | 0.7% |
+| ETHUSDT (small sample) | +0.647 | 0.084 | 0.065 | -0.001 | 1.7% | 3 | 0.8% |
+| FETUSDT (small sample) | -0.648 | 0.105 | 0.043 | +0.003 | 3.5% | 6 | 0.4% |
 | FTMUSDT (small sample) | +0.402 | 0.107 | 0.048 | +0.002 | 2.0% | 3 | 0.4% |
-| MEWUSDT (small sample) | +0.096 | 0.083 | 0.028 | +0.002 | 1.1% | 2 | 0.2% |
+| HBARUSDT (small sample) | -0.960 | 0.100 | 0.057 | +0.000 | 1.1% | 2 | 0.0% |
+| LINKUSDT (small sample) | +0.215 | 0.158 | 0.045 | +0.001 | 1.2% | 2 | 0.1% |
+| LTCUSDT (small sample) | -0.265 | 0.080 | 0.042 | -0.001 | 1.3% | 3 | 0.1% |
+| MEWUSDT (small sample) | +0.097 | 0.084 | 0.028 | +0.002 | 1.1% | 2 | 0.2% |
+| NEARUSDT (small sample) | -0.829 | 0.104 | 0.046 | +0.001 | 2.0% | 4 | 0.1% |
+| NEIROUSDT (small sample) | +1.416 | 0.150 | 0.036 | +0.001 | 0.4% | 1 | 0.0% |
 | NOTUSDT (small sample) | +0.785 | 0.120 | 0.034 | -0.001 | 0.7% | 1 | 0.0% |
-| ORDIUSDT (small sample) | +0.038 | 0.124 | 0.045 | -0.002 | 1.9% | 4 | 0.5% |
+| ORDIUSDT (small sample) | +0.034 | 0.119 | 0.043 | -0.001 | 1.9% | 4 | 0.6% |
 | PEOPLEUSDT (small sample) | -0.391 | 0.080 | 0.028 | +0.001 | 1.7% | 2 | 0.2% |
-| SAGAUSDT (small sample) | +0.323 | 0.066 | 0.024 | -0.006 | 0.7% | 2 | 0.3% |
-| SOLUSDT (small sample) | -0.015 | 0.078 | 0.060 | -0.003 | 2.1% | 4 | 0.5% |
-| SUIUSDT (small sample) | -0.035 | 0.104 | 0.036 | +0.002 | 2.4% | 5 | 0.5% |
-| TIAUSDT (small sample) | +0.207 | 0.092 | 0.036 | +0.006 | 1.7% | 2 | 0.3% |
+| SAGAUSDT (small sample) | +0.324 | 0.067 | 0.024 | -0.006 | 0.7% | 2 | 0.3% |
+| SOLUSDT (small sample) | +0.069 | 0.083 | 0.055 | -0.000 | 4.2% | 7 | 1.2% |
+| SUIUSDT (small sample) | -0.188 | 0.082 | 0.037 | +0.000 | 5.0% | 11 | 1.1% |
+| TIAUSDT (small sample) | +0.291 | 0.089 | 0.038 | +0.005 | 1.7% | 3 | 0.5% |
 | TONUSDT (small sample) | +0.241 | 0.119 | 0.063 | +0.006 | 1.0% | 1 | 0.1% |
-| TURBOUSDT (small sample) | -0.963 | 0.131 | 0.030 | +0.000 | 0.5% | 1 | 0.0% |
-| WIFUSDT (small sample) | +0.101 | 0.765 | 0.031 | +0.001 | 8.4% | 6 | 1.0% |
-| WLDUSDT (small sample) | +0.176 | 0.097 | 0.033 | -0.000 | 3.0% | 6 | 0.5% |
-| XRPUSDT (small sample) | -0.385 | 0.071 | 0.062 | -0.001 | 2.2% | 4 | 0.1% |
+| TURBOUSDT (small sample) | -0.963 | 0.133 | 0.030 | +0.000 | 0.5% | 1 | 0.0% |
+| UXLINKUSDT (small sample) | +0.468 | 0.116 | 0.044 | -0.001 | 1.6% | 3 | 0.1% |
+| WIFUSDT (small sample) | -0.074 | 0.084 | 0.030 | -0.002 | 5.9% | 13 | 1.4% |
+| WLDUSDT (small sample) | +0.074 | 0.088 | 0.033 | +0.000 | 3.1% | 6 | 1.1% |
+| XLMUSDT (small sample) | +0.362 | 0.093 | 0.032 | -0.000 | 0.9% | 2 | 0.2% |
+| XRPUSDT (small sample) | -0.071 | 0.077 | 0.045 | -0.000 | 3.7% | 4 | 0.7% |
 
 *Small sample means under 30 trades. Don't draw conclusions from it.*
 
@@ -422,11 +538,13 @@ None.
 
 |  | Trades | Per week | Win rate | Expectancy (R) | 95% range (R) | Expectancy (% of equity) | Profit factor |
 |---|---|---|---|---|---|---|---|
-| 2024 | 206 | 1.32 | 31.6% | -0.242 | -0.44 to -0.01 | -0.121% | 0.69 |
+| 2024 | 285 | 1.82 | 30.2% | -0.199 | -0.40 to +0.01 | -0.100% | 0.72 |
+| 2025 | 105 | 0.67 | 41.0% | +0.183 | -0.14 to +0.50 | +0.091% | 1.30 |
 
 |  | Gross R | Slippage (R) | Fees (R) | Funding (R) | Max drawdown | Longest losing streak | Exposure |
 |---|---|---|---|---|---|---|---|
-| 2024 | -0.035 | 0.163 | 0.044 | +0.000 | 23.9% | 12 | 4.9% |
+| 2024 | -0.066 | 0.090 | 0.043 | +0.000 | 26.3% | 20 | 6.5% |
+| 2025 | +0.322 | 0.090 | 0.047 | -0.001 | 7.3% | 12 | 2.3% |
 
 ### Walk-forward fold
 
@@ -436,8 +554,8 @@ None.
 | 2: 2023-12 to 2024-02 (small sample) | 0 | 0.00 | - | - | - | - | - |
 | 3: 2024-03 to 2024-05 (small sample) | 0 | 0.00 | - | - | - | - | - |
 | 4: 2024-06 to 2024-08 (small sample) | 0 | 0.00 | - | - | - | - | - |
-| 5: 2024-09 to 2024-11 | 206 | 15.85 | 31.6% | -0.242 | -0.46 to -0.04 | -0.121% | 0.69 |
-| 6: 2024-12 to 2025-02 (small sample) | 0 | 0.00 | - | - | - | - | - |
+| 5: 2024-09 to 2024-11 | 206 | 15.85 | 31.6% | -0.172 | -0.38 to +0.01 | -0.086% | 0.76 |
+| 6: 2024-12 to 2025-02 | 184 | 14.31 | 34.8% | -0.012 | -0.31 to +0.32 | -0.006% | 0.98 |
 | 7: 2025-03 to 2025-05 (small sample) | 0 | 0.00 | - | - | - | - | - |
 | 8: 2025-06 to 2025-08 (small sample) | 0 | 0.00 | - | - | - | - | - |
 | 9: 2025-09 to 2025-11 (small sample) | 0 | 0.00 | - | - | - | - | - |
@@ -451,8 +569,8 @@ None.
 | 2: 2023-12 to 2024-02 (small sample) | - | - | - | - | - | 0 | 0.0% |
 | 3: 2024-03 to 2024-05 (small sample) | - | - | - | - | - | 0 | 0.0% |
 | 4: 2024-06 to 2024-08 (small sample) | - | - | - | - | - | 0 | 0.0% |
-| 5: 2024-09 to 2024-11 | -0.035 | 0.163 | 0.044 | +0.000 | 23.9% | 12 | 58.6% |
-| 6: 2024-12 to 2025-02 (small sample) | - | - | - | - | - | 0 | 0.0% |
+| 5: 2024-09 to 2024-11 | -0.035 | 0.093 | 0.044 | +0.000 | 18.0% | 12 | 58.6% |
+| 6: 2024-12 to 2025-02 | +0.120 | 0.087 | 0.044 | -0.001 | 12.3% | 20 | 48.5% |
 | 7: 2025-03 to 2025-05 (small sample) | - | - | - | - | - | 0 | 0.0% |
 | 8: 2025-06 to 2025-08 (small sample) | - | - | - | - | - | 0 | 0.0% |
 | 9: 2025-09 to 2025-11 (small sample) | - | - | - | - | - | 0 | 0.0% |
@@ -466,11 +584,11 @@ None.
 
 | Reason | Signals |
 |---|---|
-| too many positions in this direction | 145 |
-| already in this coin | 58 |
-| costs too high | 21 |
+| too many positions in this direction | 244 |
+| already in this coin | 108 |
+| costs too high | 31 |
 | too much open risk | 3 |
-| stop too close or too far | 1 |
+| stop too close or too far | 3 |
 
 ### Trades to check
 
@@ -590,11 +708,11 @@ These use the same chosen variants and entry rules. Only the later-entry test is
 | B-30m | 2x slippage | 95 | 0.61 | 26.3% | -0.363R | -0.72 to +0.08 | 0.58 | 17.2% |
 | B-30m | 3x slippage | 100 | 0.64 | 25.0% | -0.664R | -0.87 to -0.47 | 0.32 | 29.1% |
 | B-30m | Without portfolio limits | 108 | 0.69 | 25.0% | -0.320R | -0.64 to +0.07 | 0.59 | 18.4% |
-| B-1h | Normal | 206 | 1.32 | 31.6% | -0.242R | -0.44 to -0.01 | 0.69 | 23.9% |
-| B-1h | Entry 15 minutes later | 191 | 1.22 | 34.0% | -0.225R | -0.50 to +0.04 | 0.72 | 25.3% |
-| B-1h | 2x slippage | 206 | 1.32 | 30.6% | -0.316R | -0.52 to -0.08 | 0.62 | 29.5% |
-| B-1h | 3x slippage | 206 | 1.32 | 28.6% | -0.429R | -0.65 to -0.17 | 0.53 | 37.2% |
-| B-1h | Without portfolio limits | 388 | 2.48 | 32.2% | -0.189R | -0.43 to +0.05 | 0.74 | 44.2% |
+| B-1h | Normal | 390 | 2.49 | 33.1% | -0.096R | -0.27 to +0.09 | 0.86 | 27.7% |
+| B-1h | Entry 15 minutes later | 354 | 2.26 | 34.2% | -0.061R | -0.25 to +0.12 | 0.91 | 22.1% |
+| B-1h | 2x slippage | 389 | 2.48 | 31.9% | -0.188R | -0.37 to -0.00 | 0.75 | 37.8% |
+| B-1h | 3x slippage | 388 | 2.48 | 30.2% | -0.284R | -0.46 to -0.10 | 0.65 | 47.0% |
+| B-1h | Without portfolio limits | 711 | 4.54 | 34.0% | -0.069R | -0.25 to +0.11 | 0.90 | 49.6% |
 | C-30m | Normal | 0 (small sample) | 0.00 | - | - | - | - | - |
 | C-30m | Entry 15 minutes later | 0 (small sample) | 0.00 | - | - | - | - | - |
 | C-30m | 2x slippage | 0 (small sample) | 0.00 | - | - | - | - | - |
@@ -617,7 +735,7 @@ Each fold uses only its training period. A variant needs at least 30 training tr
 | 3: 2024-03 to 2024-05 | no trades | no trades | no trades | no trades | no trades |
 | 4: 2024-06 to 2024-08 | no trades | no trades | no trades | no trades | no trades |
 | 5: 2024-09 to 2024-11 | no trades | no trades | immediate-2.5R | no trades | no trades |
-| 6: 2024-12 to 2025-02 | no trades | no trades | no trades | no trades | no trades |
+| 6: 2024-12 to 2025-02 | no trades | no trades | immediate-2.5R | no trades | no trades |
 | 7: 2025-03 to 2025-05 | no trades | no trades | no trades | no trades | no trades |
 | 8: 2025-06 to 2025-08 | no trades | no trades | no trades | no trades | no trades |
 | 9: 2025-09 to 2025-11 | no trades | no trades | no trades | no trades | no trades |
@@ -640,8 +758,8 @@ Each fold uses only its training period. A variant needs at least 30 training tr
 | A-1h | funding | 0 of 12 | 0 (small sample) | 0.00 | - | - | - | - | - |
 | B-30m | none | 1 of 12 | 95 | 0.61 | 26.3% | -0.295R | -0.61 to +0.04 | 0.62 | 14.5% |
 | B-30m | funding | 1 of 12 | 85 | 0.54 | 28.2% | -0.245R | -0.61 to +0.21 | 0.67 | 12.9% |
-| B-1h | none | 1 of 12 | 206 | 1.32 | 31.6% | -0.242R | -0.44 to -0.01 | 0.69 | 23.9% |
-| B-1h | funding | 2 of 12 | 351 | 2.24 | 31.1% | -0.259R | -0.42 to -0.10 | 0.66 | 38.3% |
+| B-1h | none | 2 of 12 | 390 | 2.49 | 33.1% | -0.096R | -0.27 to +0.09 | 0.86 | 27.7% |
+| B-1h | funding | 2 of 12 | 351 | 2.24 | 31.1% | -0.218R | -0.39 to -0.06 | 0.69 | 33.5% |
 | C-30m | none | 0 of 12 | 0 (small sample) | 0.00 | - | - | - | - | - |
 | C-30m | funding | 0 of 12 | 0 (small sample) | 0.00 | - | - | - | - | - |
 | C-1h | none | 0 of 12 | 0 (small sample) | 0.00 | - | - | - | - | - |
@@ -655,8 +773,8 @@ Each fold uses only its training period. A variant needs at least 30 training tr
 | A-1h | funding | 0 of 12 | 0 (small sample) | 0.00 | - | - | - | - | - |
 | B-30m | none | 1 of 12 | 95 | 0.61 | 26.3% | -0.295R | -0.61 to +0.04 | 0.62 | 14.5% |
 | B-30m | funding | 1 of 12 | 85 | 0.54 | 28.2% | -0.245R | -0.61 to +0.21 | 0.67 | 12.9% |
-| B-1h | none | 1 of 12 | 206 | 1.32 | 31.6% | -0.242R | -0.44 to -0.01 | 0.69 | 23.9% |
-| B-1h | funding | 2 of 12 | 351 | 2.24 | 31.1% | -0.259R | -0.42 to -0.10 | 0.66 | 38.3% |
+| B-1h | none | 2 of 12 | 390 | 2.49 | 33.1% | -0.096R | -0.27 to +0.09 | 0.86 | 27.7% |
+| B-1h | funding | 2 of 12 | 351 | 2.24 | 31.1% | -0.218R | -0.39 to -0.06 | 0.69 | 33.5% |
 | C-30m | none | 0 of 12 | 0 (small sample) | 0.00 | - | - | - | - | - |
 | C-30m | funding | 0 of 12 | 0 (small sample) | 0.00 | - | - | - | - | - |
 | C-1h | none | 0 of 12 | 0 (small sample) | 0.00 | - | - | - | - | - |
@@ -725,6 +843,308 @@ They use our API candles and funding, and each fold's main chosen variants, for 
 | B-1h | 0 (small sample) | 0.00 | - | - | - | - | - |
 | C-30m | 0 (small sample) | 0.00 | - | - | - | - | - |
 | C-1h | 0 (small sample) | 0.00 | - | - | - | - | - |
+
+## Fill checks
+
+These would show another slippage bug. The limit is 50%, which should be used only if conditions have never been known. 2x and 3x slippage tests are higher on purpose. Slippage is a share of price, for the worse of a trade's two fills. Random entries use each simulation's final trades. The equity drop is the largest over a single candle, in dollars, starting from $10,000. The trial log has the highest slippage for filter comparisons and always-included coins.
+
+| Strategy | Test | Highest slippage | Largest loss | Largest equity drop ($) |
+|---|---|---|---|---|
+| A-1h | Normal | - | - | - |
+| A-1h | Entry 15 minutes later | - | - | - |
+| A-1h | 2x slippage | - | - | - |
+| A-1h | 3x slippage | - | - | - |
+| A-1h | Without portfolio limits | - | - | - |
+| A-1h | Training | 2.77% | - | - |
+| B-30m | Normal | 1.89% | -1.690R | 141 |
+| B-30m | Entry 15 minutes later | 1.04% | -1.690R | 89 |
+| B-30m | 2x slippage | 3.76% | -2.392R | 140 |
+| B-30m | 3x slippage | 5.60% | -3.088R | 175 |
+| B-30m | Without portfolio limits | 2.11% | -1.692R | 147 |
+| B-30m | Training | 3.82% | - | - |
+| B-30m | Random entries | 3.25% | - | - |
+| B-1h | Normal | 0.91% | -1.323R | 118 |
+| B-1h | Entry 15 minutes later | 0.84% | -1.434R | 104 |
+| B-1h | 2x slippage | 1.80% | -1.598R | 119 |
+| B-1h | 3x slippage | 2.68% | -2.176R | 221 |
+| B-1h | Without portfolio limits | 1.47% | -1.334R | 383 |
+| B-1h | Training | 3.73% | - | - |
+| B-1h | Random entries | 1.86% | - | - |
+| C-30m | Normal | - | - | - |
+| C-30m | Entry 15 minutes later | - | - | - |
+| C-30m | 2x slippage | - | - | - |
+| C-30m | 3x slippage | - | - | - |
+| C-30m | Without portfolio limits | - | - | - |
+| C-30m | Training | 2.30% | - | - |
+| C-1h | Normal | - | - | - |
+| C-1h | Entry 15 minutes later | - | - | - |
+| C-1h | 2x slippage | - | - | - |
+| C-1h | 3x slippage | - | - | - |
+| C-1h | Without portfolio limits | - | - | - |
+| C-1h | Training | 3.72% | - | - |
+
+**Main test trades to check:** each strategy's 5 lowest results and 5 highest fill slippages. Some trades are in both groups. Times are UTC.
+
+| Strategy | Coin | Direction | Entry | Exit | Exit reason | Gross R | Slippage (R) | Net R | Highest slippage |
+|---|---|---|---|---|---|---|---|---|---|
+| B-30m | WLDUSDT | short | 2023-12-13 03:30 | 2023-12-13 14:15 | stop | -0.933R | 0.703 | -1.690R | 1.05% |
+| B-30m | OPUSDT | short | 2024-01-09 14:30 | 2024-01-09 21:45 | stop | -0.952R | 0.503 | -1.497R | 0.92% |
+| B-30m | DYDXUSDT | long | 2023-12-09 08:00 | 2023-12-09 08:45 | stop | -0.945R | 0.426 | -1.472R | 0.56% |
+| B-30m | BLURUSDT | short | 2023-12-16 00:30 | 2023-12-16 01:15 | stop | -0.940R | 0.260 | -1.262R | 0.24% |
+| B-30m | ENSUSDT | short | 2024-02-27 16:00 | 2024-02-27 18:15 | stop | -0.940R | 0.245 | -1.242R | 0.25% |
+| B-30m | MATICUSDT | short | 2024-01-03 12:00 | 2024-01-03 12:15 | target | +4.737R | 1.219 | +3.486R | 1.89% |
+| B-30m | ADAUSDT | short | 2024-01-03 12:00 | 2024-01-03 12:15 | target | +5.224R | 1.497 | +3.684R | 1.74% |
+| B-30m | LINKUSDT | short | 2024-01-03 12:00 | 2024-01-03 12:15 | target | +5.523R | 1.664 | +3.812R | 1.79% |
+| B-1h | LINKUSDT | long | 2025-02-21 13:00 | 2025-02-21 15:45 | stop | -0.964R | 0.293 | -1.323R | 0.33% |
+| B-1h | WIFUSDT | short | 2024-10-28 16:00 | 2024-10-28 21:30 | stop | -1.184R | 0.104 | -1.316R | 0.24% |
+| B-1h | 1000PEPEUSDT | long | 2024-09-21 15:00 | 2024-09-21 15:15 | stop | -0.954R | 0.203 | -1.243R | 0.12% |
+| B-1h | ORDIUSDT | short | 2024-10-22 14:00 | 2024-10-22 14:15 | stop | -0.939R | 0.234 | -1.242R | 0.17% |
+| B-1h | 1000SATSUSDT | short | 2024-09-04 02:00 | 2024-09-04 14:45 | stop | -0.948R | 0.246 | -1.237R | 0.43% |
+| B-1h | WIFUSDT | long | 2025-01-31 16:00 | 2025-01-31 18:45 | stop | -0.981R | 0.165 | -1.166R | 0.69% |
+| B-1h | XLMUSDT | short | 2024-12-18 20:00 | 2024-12-19 20:00 | time | +2.121R | 0.129 | +1.974R | 0.56% |
+| B-1h | SUIUSDT | short | 2024-10-25 16:00 | 2024-10-25 23:30 | target | +2.597R | 0.380 | +2.176R | 0.83% |
+| B-1h | ADAUSDT | short | 2024-12-09 09:00 | 2024-12-09 21:15 | target | +2.545R | 0.256 | +2.265R | 0.91% |
+| B-1h | NEIROUSDT | short | 2025-02-24 15:00 | 2025-02-24 22:15 | target | +2.606R | 0.239 | +2.340R | 0.67% |
+
+## Comparing the two runs
+
+Each pair of values shows the **first run (invalid) first, then the rerun**. Both come from the trial log, without the later replay.
+
+### Inputs
+
+| Input | First run | Rerun | Same? |
+|---|---|---|---|
+| Settings | `af7ca9e0d7d46aae` | `af7ca9e0d7d46aae` | Yes |
+| Candles and funding | `5fabf70269364c29` | `5fabf70269364c29` | Yes |
+| API candles and funding (always-included coins) | `ffb4b023d1e07e88` | `ffb4b023d1e07e88` | Yes |
+| Open interest | `9f724dc678e7a707` | `9f724dc678e7a707` | Yes |
+| Watchlists | `844a2078fc744c57` | `844a2078fc744c57` | Yes |
+| Data until | `2026-09-01T00:00` | `2026-09-01T00:00` | Yes |
+| Finished tests | 378 | 378 | - |
+
+### What could cause a change
+
+The inputs are the same. Only three things in the code changed: the slippage fix, the buy-and-hold fix, and the reports and their extra numbers. Saved hashes show that backtests on made-up data **without** missing candles still give identical results. Buy-and-hold is separate from the strategies. So the slippage fix is the only known cause of these changes. It can work in two ways:
+
+- **Directly:** an exit on the first candle after a missing one gets normal slippage. Entries there are refused in both runs.
+- **Indirectly:** that result changes later equity and position sizes, and which trades fit within the limits. It can also change which variant is chosen. Random entries copy the strategy's trades, so they can change as well.
+
+"Consistent with the slippage fix" means that the same variants were used, and at least one candle was excluded during those dates. It isn't proof, because the log doesn't have individual trades. "**Not known**" means that neither explanation fits.
+
+### Promotion decisions
+
+The log doesn't include decisions. The first run's are worked out again from its logged results with the same rules. **How many of its folds were positive isn't in the log either, so that comes from [its report](phase-2-development-report-run1-invalid.md).** The first run's decisions were never valid.
+
+| Test | A-1h | B-30m | B-1h | C-30m | C-1h |
+|---|---|---|---|---|---|
+| **Decision** | Rejected → Rejected | Rejected → Rejected | Rejected → Rejected | Rejected → Rejected | Rejected → Rejected |
+| Expectancy above 0 after all costs | Fail (none) → Fail (none) | Fail (-0.295R) → Fail (-0.295R) | Fail (-0.242R) → Fail (-0.096R) | Fail (none) → Fail (none) | Fail (none) → Fail (none) |
+| Profit factor of at least 1.2 | Fail (none) → Fail (none) | Fail (0.62) → Fail (0.62) | Fail (0.69) → Fail (0.86) | Fail (none) → Fail (none) | Fail (none) → Fail (none) |
+| At least 100 trades | Fail (0) → Fail (0) | Fail (95) → Fail (95) | Pass (206) → Pass (390) | Fail (0) → Fail (0) | Fail (0) → Fail (0) |
+| Positive in at least 7 of 12 folds | Fail (0 of 12) → Fail (0 of 12) | Fail (0 of 12) → Fail (0 of 12) | Fail (0 of 12) → Fail (0 of 12) | Fail (0 of 12) → Fail (0 of 12) | Fail (0 of 12) → Fail (0 of 12) |
+| Beats the 95th percentile of random entries | Fail (none compared with none) → Fail (none compared with none) | Fail (-0.295R compared with +0.035R) → Fail (-0.295R compared with +0.035R) | Fail (-0.242R compared with +0.004R) → Fail (-0.096R compared with -0.001R) | Fail (none compared with none) → Fail (none compared with none) | Fail (none compared with none) → Fail (none compared with none) |
+| Expectancy above 0 with entry 15 minutes later | Fail (none) → Fail (none) | Fail (-0.585R) → Fail (-0.585R) | Fail (-0.225R) → Fail (-0.061R) | Fail (none) → Fail (none) | Fail (none) → Fail (none) |
+| A final variant qualifies using the last 6 months before the holdout | Fail (none) → Fail (none) | Fail (none) → Fail (none) | Fail (none) → Fail (none) | Fail (none) → Fail (none) | Fail (none) → Fail (none) |
+
+### Chosen variants
+
+Final choices aren't in the log, so they're worked out again from the logged scores with the same rule.
+
+| Test period | A-1h | B-30m | B-1h | C-30m | C-1h |
+|---|---|---|---|---|---|
+| 1: 2023-09 to 2023-11 | no trades → no trades | no trades → no trades | no trades → no trades | no trades → no trades | no trades → no trades |
+| 2: 2023-12 to 2024-02 | no trades → no trades | retest-2.5R → retest-2.5R | no trades → no trades | no trades → no trades | no trades → no trades |
+| 3: 2024-03 to 2024-05 | no trades → no trades | no trades → no trades | no trades → no trades | no trades → no trades | no trades → no trades |
+| 4: 2024-06 to 2024-08 | no trades → no trades | no trades → no trades | no trades → no trades | no trades → no trades | no trades → no trades |
+| 5: 2024-09 to 2024-11 | no trades → no trades | no trades → no trades | immediate-2.5R → immediate-2.5R | no trades → no trades | no trades → no trades |
+| 6: 2024-12 to 2025-02 | no trades → no trades | no trades → no trades | no trades → immediate-2.5R | no trades → no trades | no trades → no trades |
+| 7: 2025-03 to 2025-05 | no trades → no trades | no trades → no trades | no trades → no trades | no trades → no trades | no trades → no trades |
+| 8: 2025-06 to 2025-08 | no trades → no trades | no trades → no trades | no trades → no trades | no trades → no trades | no trades → no trades |
+| 9: 2025-09 to 2025-11 | no trades → no trades | no trades → no trades | no trades → no trades | no trades → no trades | no trades → no trades |
+| 10: 2025-12 to 2026-02 | no trades → no trades | no trades → no trades | no trades → no trades | no trades → no trades | no trades → no trades |
+| 11: 2026-03 to 2026-05 | no trades → no trades | no trades → no trades | no trades → no trades | no trades → no trades | no trades → no trades |
+| 12: 2026-06 to 2026-08 | no trades → no trades | no trades → no trades | no trades → no trades | no trades → no trades | no trades → no trades |
+| **Final (not traded)** | no trades → no trades | no trades → no trades | no trades → no trades | no trades → no trades | no trades → no trades |
+
+**3 of 505 choices changed.** This counts the main choices, the final choices, and every filter comparison.
+
+The training results show why each choice changed. A variant needs a result above 0 and at least 30 trades, and the highest result wins.
+
+| Test | Strategy | Filter | Period | Choice | First choice's training result | New choice's training result |
+|---|---|---|---|---|---|---|
+| walk-forward | B-1h | none | 6: 2024-12 to 2025-02 | no trades → immediate-2.5R | - | -0.033R (385 trades) → +0.005R (385 trades) |
+| comparison: Funding, all coins, all signals | B-1h | none | 6: 2024-12 to 2025-02 | no trades → immediate-2.5R | - | -0.033R (385 trades) → +0.005R (385 trades) |
+| comparison: Funding, all coins, only signals with funding | B-1h | none | 6: 2024-12 to 2025-02 | no trades → immediate-2.5R | - | -0.033R (385 trades) → +0.005R (385 trades) |
+
+### Main tests
+
+| Strategy | Test | Filter | Trades | Expectancy | Change | Profit factor | Max drawdown | Why |
+|---|---|---|---|---|---|---|---|---|
+| A-1h | walk-forward test | none | 0 → 0 | - → - | - | - → - | - → - | No change |
+| A-1h | without portfolio limits | none | 0 → 0 | - → - | - | - → - | - → - | No change |
+| A-1h | entry 15 minutes later | none | 0 → 0 | - → - | - | - → - | - → - | No change |
+| A-1h | 2x slippage | none | 0 → 0 | - → - | - | - → - | - → - | No change |
+| A-1h | 3x slippage | none | 0 → 0 | - → - | - | - → - | - → - | No change |
+| B-30m | walk-forward test | none | 95 → 95 | -0.295R → -0.295R | +0.000R | 0.62 → 0.62 | 14.5% → 14.5% | No change |
+| B-30m | without portfolio limits | none | 108 → 108 | -0.320R → -0.320R | +0.000R | 0.59 → 0.59 | 18.4% → 18.4% | No change |
+| B-30m | entry 15 minutes later | none | 115 → 115 | -0.585R → -0.585R | +0.000R | 0.33 → 0.33 | 29.7% → 29.7% | No change |
+| B-30m | 2x slippage | none | 95 → 95 | -0.363R → -0.363R | +0.000R | 0.58 → 0.58 | 17.2% → 17.2% | No change |
+| B-30m | 3x slippage | none | 100 → 100 | -0.664R → -0.664R | +0.000R | 0.32 → 0.32 | 29.1% → 29.1% | No change |
+| B-1h | walk-forward test | none | 206 → 390 | -0.242R → -0.096R | +0.146R | 0.69 → 0.86 | 23.9% → 27.7% | Different chosen variants |
+| B-1h | without portfolio limits | none | 388 → 711 | -0.189R → -0.069R | +0.120R | 0.74 → 0.90 | 44.2% → 49.6% | Different chosen variants |
+| B-1h | entry 15 minutes later | none | 191 → 354 | -0.225R → -0.061R | +0.164R | 0.72 → 0.91 | 25.3% → 22.1% | Different chosen variants |
+| B-1h | 2x slippage | none | 206 → 389 | -0.316R → -0.188R | +0.127R | 0.62 → 0.75 | 29.5% → 37.8% | Different chosen variants |
+| B-1h | 3x slippage | none | 206 → 388 | -0.429R → -0.284R | +0.145R | 0.53 → 0.65 | 37.2% → 47.0% | Different chosen variants |
+| C-30m | walk-forward test | none | 0 → 0 | - → - | - | - → - | - → - | No change |
+| C-30m | without portfolio limits | none | 0 → 0 | - → - | - | - → - | - → - | No change |
+| C-30m | entry 15 minutes later | none | 0 → 0 | - → - | - | - → - | - → - | No change |
+| C-30m | 2x slippage | none | 0 → 0 | - → - | - | - → - | - → - | No change |
+| C-30m | 3x slippage | none | 0 → 0 | - → - | - | - → - | - → - | No change |
+| C-1h | walk-forward test | none | 0 → 0 | - → - | - | - → - | - → - | No change |
+| C-1h | without portfolio limits | none | 0 → 0 | - → - | - | - → - | - → - | No change |
+| C-1h | entry 15 minutes later | none | 0 → 0 | - → - | - | - → - | - → - | No change |
+| C-1h | 2x slippage | none | 0 → 0 | - → - | - | - → - | - → - | No change |
+| C-1h | 3x slippage | none | 0 → 0 | - → - | - | - → - | - → - | No change |
+
+### Random entries
+
+No test trades means no random entries.
+
+| Strategy | 95th percentile | Simulations with a different trade count | Why |
+|---|---|---|---|
+| A-1h | - → - | - → - | No trades to compare with |
+| B-30m | +0.035R → +0.035R | 635 → 635 | No change |
+| B-1h | +0.004R → -0.001R | 697 → 797 | Different chosen variants |
+| C-30m | - → - | - → - | No trades to compare with |
+| C-1h | - → - | - → - | No trades to compare with |
+
+### Funding and OI filters
+
+| Strategy | Test | Filter | Trades | Expectancy | Change | Profit factor | Max drawdown | Why |
+|---|---|---|---|---|---|---|---|---|
+| A-1h | Funding, all coins, all signals | none | 0 → 0 | - → - | - | - → - | - → - | No change |
+| A-1h | Funding, all coins, all signals | funding | 0 → 0 | - → - | - | - → - | - → - | No change |
+| A-1h | Funding, all coins, only signals with funding | none | 0 → 0 | - → - | - | - → - | - → - | No change |
+| A-1h | Funding, all coins, only signals with funding | funding | 0 → 0 | - → - | - | - → - | - → - | No change |
+| A-1h | OI coins, all signals | none | 0 → 0 | - → - | - | - → - | - → - | No change |
+| A-1h | OI coins, all signals | funding | 173 → 173 | -0.147R → -0.147R | +0.000R | 0.79 → 0.79 | 14.9% → 14.9% | No change |
+| A-1h | OI coins, all signals | oi | 166 → 166 | -0.148R → -0.148R | +0.000R | 0.80 → 0.80 | 15.9% → 15.9% | No change |
+| A-1h | OI coins, all signals | funding+oi | 150 → 150 | -0.142R → -0.142R | +0.000R | 0.80 → 0.80 | 15.2% → 15.2% | No change |
+| A-1h | OI coins, only signals with funding and OI | none | 0 → 0 | - → - | - | - → - | - → - | No change |
+| A-1h | OI coins, only signals with funding and OI | funding | 173 → 173 | -0.147R → -0.147R | +0.000R | 0.79 → 0.79 | 14.9% → 14.9% | No change |
+| A-1h | OI coins, only signals with funding and OI | oi | 166 → 166 | -0.148R → -0.148R | +0.000R | 0.80 → 0.80 | 15.9% → 15.9% | No change |
+| A-1h | OI coins, only signals with funding and OI | funding+oi | 150 → 150 | -0.142R → -0.142R | +0.000R | 0.80 → 0.80 | 15.2% → 15.2% | No change |
+| B-30m | Funding, all coins, all signals | none | 95 → 95 | -0.295R → -0.295R | +0.000R | 0.62 → 0.62 | 14.5% → 14.5% | No change |
+| B-30m | Funding, all coins, all signals | funding | 85 → 85 | -0.245R → -0.245R | +0.000R | 0.67 → 0.67 | 12.9% → 12.9% | No change |
+| B-30m | Funding, all coins, only signals with funding | none | 95 → 95 | -0.295R → -0.295R | +0.000R | 0.62 → 0.62 | 14.5% → 14.5% | No change |
+| B-30m | Funding, all coins, only signals with funding | funding | 85 → 85 | -0.245R → -0.245R | +0.000R | 0.67 → 0.67 | 12.9% → 12.9% | No change |
+| B-30m | OI coins, all signals | none | 0 → 0 | - → - | - | - → - | - → - | No change |
+| B-30m | OI coins, all signals | funding | 0 → 0 | - → - | - | - → - | - → - | No change |
+| B-30m | OI coins, all signals | oi | 0 → 0 | - → - | - | - → - | - → - | No change |
+| B-30m | OI coins, all signals | funding+oi | 0 → 0 | - → - | - | - → - | - → - | No change |
+| B-30m | OI coins, only signals with funding and OI | none | 0 → 0 | - → - | - | - → - | - → - | No change |
+| B-30m | OI coins, only signals with funding and OI | funding | 0 → 0 | - → - | - | - → - | - → - | No change |
+| B-30m | OI coins, only signals with funding and OI | oi | 0 → 0 | - → - | - | - → - | - → - | No change |
+| B-30m | OI coins, only signals with funding and OI | funding+oi | 0 → 0 | - → - | - | - → - | - → - | No change |
+| B-1h | Funding, all coins, all signals | none | 206 → 390 | -0.242R → -0.096R | +0.146R | 0.69 → 0.86 | 23.9% → 27.7% | Different chosen variants |
+| B-1h | Funding, all coins, all signals | funding | 351 → 351 | -0.259R → -0.218R | +0.041R | 0.66 → 0.69 | 38.3% → 33.5% | Consistent with the slippage fix |
+| B-1h | Funding, all coins, only signals with funding | none | 206 → 390 | -0.242R → -0.096R | +0.146R | 0.69 → 0.86 | 23.9% → 27.7% | Different chosen variants |
+| B-1h | Funding, all coins, only signals with funding | funding | 351 → 351 | -0.259R → -0.218R | +0.041R | 0.66 → 0.69 | 38.3% → 33.5% | Consistent with the slippage fix |
+| B-1h | OI coins, all signals | none | 230 → 230 | -0.207R → -0.207R | +0.000R | 0.69 → 0.69 | 23.3% → 23.3% | No change |
+| B-1h | OI coins, all signals | funding | 304 → 304 | -0.222R → -0.222R | +0.000R | 0.68 → 0.68 | 30.8% → 30.8% | No change |
+| B-1h | OI coins, all signals | oi | 159 → 159 | -0.209R → -0.209R | +0.000R | 0.69 → 0.69 | 16.2% → 16.2% | No change |
+| B-1h | OI coins, all signals | funding+oi | 66 → 66 | -0.307R → -0.307R | +0.000R | 0.55 → 0.55 | 10.7% → 10.7% | No change |
+| B-1h | OI coins, only signals with funding and OI | none | 230 → 230 | -0.207R → -0.207R | +0.000R | 0.69 → 0.69 | 23.3% → 23.3% | No change |
+| B-1h | OI coins, only signals with funding and OI | funding | 304 → 304 | -0.222R → -0.222R | +0.000R | 0.68 → 0.68 | 30.8% → 30.8% | No change |
+| B-1h | OI coins, only signals with funding and OI | oi | 159 → 159 | -0.209R → -0.209R | +0.000R | 0.69 → 0.69 | 16.2% → 16.2% | No change |
+| B-1h | OI coins, only signals with funding and OI | funding+oi | 66 → 66 | -0.307R → -0.307R | +0.000R | 0.55 → 0.55 | 10.7% → 10.7% | No change |
+| C-30m | Funding, all coins, all signals | none | 0 → 0 | - → - | - | - → - | - → - | No change |
+| C-30m | Funding, all coins, all signals | funding | 0 → 0 | - → - | - | - → - | - → - | No change |
+| C-30m | Funding, all coins, only signals with funding | none | 0 → 0 | - → - | - | - → - | - → - | No change |
+| C-30m | Funding, all coins, only signals with funding | funding | 0 → 0 | - → - | - | - → - | - → - | No change |
+| C-30m | OI coins, all signals | none | 0 → 0 | - → - | - | - → - | - → - | No change |
+| C-30m | OI coins, all signals | funding | 0 → 0 | - → - | - | - → - | - → - | No change |
+| C-30m | OI coins, all signals | oi | 72 → 72 | +0.013R → +0.013R | +0.000R | 1.02 → 1.02 | 10.0% → 10.0% | No change |
+| C-30m | OI coins, all signals | funding+oi | 70 → 70 | -0.038R → -0.038R | +0.000R | 0.94 → 0.94 | 10.0% → 10.0% | No change |
+| C-30m | OI coins, only signals with funding and OI | none | 0 → 0 | - → - | - | - → - | - → - | No change |
+| C-30m | OI coins, only signals with funding and OI | funding | 0 → 0 | - → - | - | - → - | - → - | No change |
+| C-30m | OI coins, only signals with funding and OI | oi | 72 → 72 | +0.013R → +0.013R | +0.000R | 1.02 → 1.02 | 10.0% → 10.0% | No change |
+| C-30m | OI coins, only signals with funding and OI | funding+oi | 70 → 70 | -0.038R → -0.038R | +0.000R | 0.94 → 0.94 | 10.0% → 10.0% | No change |
+| C-1h | Funding, all coins, all signals | none | 0 → 0 | - → - | - | - → - | - → - | No change |
+| C-1h | Funding, all coins, all signals | funding | 0 → 0 | - → - | - | - → - | - → - | No change |
+| C-1h | Funding, all coins, only signals with funding | none | 0 → 0 | - → - | - | - → - | - → - | No change |
+| C-1h | Funding, all coins, only signals with funding | funding | 0 → 0 | - → - | - | - → - | - → - | No change |
+| C-1h | OI coins, all signals | none | 0 → 0 | - → - | - | - → - | - → - | No change |
+| C-1h | OI coins, all signals | funding | 0 → 0 | - → - | - | - → - | - → - | No change |
+| C-1h | OI coins, all signals | oi | 0 → 0 | - → - | - | - → - | - → - | No change |
+| C-1h | OI coins, all signals | funding+oi | 118 → 118 | -0.062R → -0.062R | +0.000R | 0.90 → 0.90 | 10.5% → 10.5% | No change |
+| C-1h | OI coins, only signals with funding and OI | none | 0 → 0 | - → - | - | - → - | - → - | No change |
+| C-1h | OI coins, only signals with funding and OI | funding | 0 → 0 | - → - | - | - → - | - → - | No change |
+| C-1h | OI coins, only signals with funding and OI | oi | 0 → 0 | - → - | - | - → - | - → - | No change |
+| C-1h | OI coins, only signals with funding and OI | funding+oi | 118 → 118 | -0.062R → -0.062R | +0.000R | 0.90 → 0.90 | 10.5% → 10.5% | No change |
+
+### Always-included coins
+
+| Strategy | Test | Filter | Trades | Expectancy | Change | Profit factor | Max drawdown | Why |
+|---|---|---|---|---|---|---|---|---|
+| A-1h | always-included coins | none | 0 → 0 | - → - | - | - → - | - → - | No change |
+| B-30m | always-included coins | none | 0 → 0 | - → - | - | - → - | - → - | No change |
+| B-1h | always-included coins | none | 0 → 0 | - → - | - | - → - | - → - | No change |
+| C-30m | always-included coins | none | 0 → 0 | - → - | - | - → - | - → - | No change |
+| C-1h | always-included coins | none | 0 → 0 | - → - | - | - → - | - → - | No change |
+
+*The log doesn't save profit factor or drawdown for these coins.*
+
+### Training scores
+
+These are training results, not evidence of an edge. Windows overlap, and comparisons without a filter can repeat the main scores. Any difference counts as a change, however small. Every score is in [a separate file](phase-2-development-report-training-scores.csv).
+
+| Test | Scores | Changed | Trade count changed | Higher | Lower | Now above 0 | No longer above 0 |
+|---|---|---|---|---|---|---|---|
+| walk-forward | 286 | 30 | 20 | 30 | 0 | 1 | 0 |
+| comparison: Funding, all coins, all signals | 528 | 52 | 34 | 52 | 0 | 1 | 0 |
+| comparison: Funding, all coins, only signals with funding | 528 | 52 | 34 | 52 | 0 | 1 | 0 |
+| comparison: OI coins, all signals | 440 | 8 | 3 | 8 | 0 | 0 | 0 |
+| comparison: OI coins, only signals with funding and OI | 440 | 8 | 4 | 8 | 0 | 0 | 0 |
+| **All** | 2222 | 150 | 95 | 150 | 0 | 3 | 0 |
+
+**Changes in each training window,** across every test. Windows include their start but not their end:
+
+| Test period | Training dates | Times with an excluded candle | Scores | Changed | Why |
+|---|---|---|---|---|---|
+| 1: 2023-09 to 2023-11 | 2023-03-01 to 2023-09-01 | 0 | 110 | 0 | No change |
+| 2: 2023-12 to 2024-02 | 2023-06-01 to 2023-12-01 | 11 | 110 | 12 | Consistent with the slippage fix |
+| 3: 2024-03 to 2024-05 | 2023-09-01 to 2024-03-01 | 11 | 110 | 12 | Consistent with the slippage fix |
+| 4: 2024-06 to 2024-08 | 2023-12-01 to 2024-06-01 | 6 | 110 | 20 | Consistent with the slippage fix |
+| 5: 2024-09 to 2024-11 | 2024-03-01 to 2024-09-01 | 6 | 110 | 20 | Consistent with the slippage fix |
+| 6: 2024-12 to 2025-02 | 2024-06-01 to 2024-12-01 | 5 | 110 | 40 | Consistent with the slippage fix |
+| 7: 2025-03 to 2025-05 | 2024-09-01 to 2025-03-01 | 10 | 110 | 25 | Consistent with the slippage fix |
+| 8: 2025-06 to 2025-08 | 2024-12-01 to 2025-06-01 | 5 | 286 | 21 | Consistent with the slippage fix |
+| 9: 2025-09 to 2025-11 | 2025-03-01 to 2025-09-01 | 0 | 286 | 0 | No change |
+| 10: 2025-12 to 2026-02 | 2025-06-01 to 2025-12-01 | 0 | 286 | 0 | No change |
+| 11: 2026-03 to 2026-05 | 2025-09-01 to 2026-03-01 | 0 | 286 | 0 | No change |
+| 12: 2026-06 to 2026-08 | 2025-12-01 to 2026-06-01 | 0 | 286 | 0 | No change |
+| final | 2026-03-01 to 2026-09-01 | 0 | 22 | 0 | No change |
+
+**The 15 largest changes:**
+
+| Test | Strategy | Variant | Filter | Period | Trades | Expectancy | Change |
+|---|---|---|---|---|---|---|---|
+| comparison: OI coins, only signals with funding and OI | A-1h | ema50-2.5R | funding+oi | 8: 2025-06 to 2025-08 | 264 → 264 | -0.425R → -0.293R | +0.132R |
+| comparison: OI coins, all signals | A-1h | ema50-2.5R | funding+oi | 8: 2025-06 to 2025-08 | 268 → 268 | -0.409R → -0.279R | +0.130R |
+| comparison: OI coins, all signals | A-1h | ema50-2.5R | oi | 8: 2025-06 to 2025-08 | 306 → 306 | -0.368R → -0.254R | +0.114R |
+| comparison: OI coins, only signals with funding and OI | A-1h | ema50-2.5R | oi | 8: 2025-06 to 2025-08 | 302 → 302 | -0.379R → -0.266R | +0.113R |
+| comparison: OI coins, only signals with funding and OI | A-1h | ema50-2.5R | funding | 8: 2025-06 to 2025-08 | 364 → 363 | -0.302R → -0.205R | +0.097R |
+| comparison: OI coins, all signals | A-1h | ema50-2.5R | funding | 8: 2025-06 to 2025-08 | 368 → 367 | -0.292R → -0.196R | +0.096R |
+| comparison: OI coins, only signals with funding and OI | A-1h | ema50-2.5R | none | 8: 2025-06 to 2025-08 | 409 → 407 | -0.289R → -0.201R | +0.089R |
+| comparison: OI coins, all signals | A-1h | ema50-2.5R | none | 8: 2025-06 to 2025-08 | 412 → 411 | -0.278R → -0.192R | +0.086R |
+| walk-forward | A-1h | ema50-2.5R | none | 2: 2023-12 to 2024-02 | 442 → 441 | -0.220R → -0.149R | +0.071R |
+| comparison: Funding, all coins, all signals | A-1h | ema50-2.5R | none | 2: 2023-12 to 2024-02 | 442 → 441 | -0.220R → -0.149R | +0.071R |
+| comparison: Funding, all coins, only signals with funding | A-1h | ema50-2.5R | none | 2: 2023-12 to 2024-02 | 442 → 441 | -0.220R → -0.149R | +0.071R |
+| comparison: Funding, all coins, all signals | C-30m | same-bar-1.5R | funding | 6: 2024-12 to 2025-02 | 661 → 659 | -0.338R → -0.273R | +0.065R |
+| comparison: Funding, all coins, only signals with funding | C-30m | same-bar-1.5R | funding | 6: 2024-12 to 2025-02 | 661 → 659 | -0.338R → -0.273R | +0.065R |
+| comparison: Funding, all coins, all signals | C-30m | same-bar-2.5R | funding | 6: 2024-12 to 2025-02 | 652 → 650 | -0.332R → -0.268R | +0.064R |
+| comparison: Funding, all coins, only signals with funding | C-30m | same-bar-2.5R | funding | 6: 2024-12 to 2025-02 | 652 → 650 | -0.332R → -0.268R | +0.064R |
 
 ## December 2023 list: DOT or SUI
 
