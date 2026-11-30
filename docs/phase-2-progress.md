@@ -28,7 +28,7 @@ Read this first when resuming, then the approved plan in
 | 6. Metrics, trial log and report, including trades per week | Done (details below) |
 | 7. Setups B and C | Done (details below) |
 | 8. Past watchlists: daily data, **checkpoint**, then 15m data | Done (details below) |
-| 9. Walk-forward, baselines and development report | **In progress.** Code built; check the trial log for real runs |
+| 9. Walk-forward, baselines and development report | **Stopped: waiting for the user.** The first run is invalid because of bugs (details below) |
 | 10. Review, then the holdout if approved | Not started |
 
 ## Step notes
@@ -371,6 +371,71 @@ gap, even if the archive has it. Then start step 9.
 - **The backtester is about 2.4x faster,** with identical trades, skipped signals and
   equity in four comparisons. Without this, random entries could take hours for
   each strategy.
+
+### Step 9: first run, INVALID (30 November 2026)
+
+**Stopped for the user's decision. Don't fix the backtester or rerun anything until
+they decide.** The holdout hasn't been opened.
+
+**What ran**
+- `signalbot develop` at commit `d1efd24` ran 378 logged backtests, and all of them
+  finished. That's 88 rule variants. `70b951a` has its unchanged report and log.
+- One replay of B-1h's main test was logged afterwards, to explain an equity drop.
+  It matched the first run exactly: 206 trades and -0.24210R. It used the same rules
+  and settings, so it's the 379th run but not a new variant.
+- The report says "no edge found", but **that result isn't valid.**
+
+**Bug 1: 50% slippage after missing candles (affects results)**
+- After a missing candle, `past_atr` and the next candle's `bar_range` are both
+  unknown. `slippage()` then returns its 50% safety limit (`MAX_SLIPPAGE`), as if
+  it were real slippage.
+- **Example:** a WIF short entered at 16:00 on 28 October 2024. It closed on the first
+  candle after the excluded outage (the candle that closes at 21:30) and lost
+  **15.8R**: 1.2R from price, 14.6R from slippage and about 0.04R from fees. It's
+  B-1h's only trade below -1.5R, and caused a one-candle equity drop of $678.
+- **Rough effect on B-1h:** if slippage on that trade were about 0.1R, expectancy would
+  be about -0.17R instead of -0.24R. This ignores changes to later position sizes, so
+  it's only an estimate.
+- **Why this could change the decisions:** a trade closing on the first candle after
+  any excluded one can be affected. That includes training and random entries. Some
+  training averages are just below zero, such as -0.028R for A-1h `ema20-2.5R` and
+  -0.033R for B-1h `immediate-2.5R` in fold 6. A fix could change which variants are
+  chosen. **How many trades are affected in training isn't known.**
+- **Why tests missed it:** the trading-halt tests kept the conditions known.
+
+**Bug 2: buy-and-hold shows `nan`**
+- `_Account.settle` handles every coin's funding, even coins it doesn't hold. Zero
+  coins x a missing price gives `nan`. No strategy backtest uses this code.
+
+**Proposed fixes (not made)**
+1. **Slippage:** if a condition is unknown, use the latest known value **from before
+   the fill**. For the fill candle's range, include the jump from the latest traded
+   close. Still use the worse of the two. The formula, its settings, the 50% limit
+   and the 3x slippage for halted trades stay the same. If a value has never been
+   known, keep the 50% limit. Entries keep their current rule: if conditions are
+   unknown when deciding, don't trade.
+2. **Buy-and-hold:** skip coins that aren't held. Refuse any result that isn't a
+   normal number.
+3. **Tests:** exits after one or several missing candles must use realistic slippage.
+   The WIF case must be covered, and later data must not change the result. Results
+   without missing data must stay exactly the same.
+
+**What a rerun would mean**
+- The fix comes after seeing results, and could improve them. Every variant must be
+  counted again, for **176 rule variants** in total. Don't change how they're counted.
+- The report must show both runs, and explain every choice or result that changes.
+  Don't change any setup, filter, setting or promotion rule.
+
+**Checked and fine**
+- **Training trades:** main training used 22 variants in 13 windows, with 92-1,216
+  trades in each of the 286 results. Only 5 were positive: one for B-30m in fold 2's
+  training, and four for B-1h in fold 5's training. **Bug 1 affects these results
+  too**, so this only shows that trades weren't blocked.
+- **Filters:** the two OI groups' final results are identical, but 190 of their 440
+  training scores differ. In the test folds that the filters chose, only 1 of 3,379
+  signals has missing data, so identical results are possible.
+- **DOT or SUI:** in this invalid run, B-30m made 2 DOT trades in December 2023. No
+  other strategy traded either coin that month.
 
 ## Open issues
 

@@ -1,5 +1,19 @@
 # Phase 2 development report
 
+> **INVALID: don't use any results in this report, including "No edge found".**
+> This notice was added by hand after checking the first run (commit `d1efd24`).
+> The rest of the report is unchanged. It has two bugs:
+>
+> 1. **Slippage after missing candles:** it can be 50% on the first candle after a
+>    missing one, because the trading conditions are unknown. One B-1h trade lost
+>    15.8R, including 14.6R from slippage. The same bug can affect training,
+>    variant choices and random entries, so the decisions could change too.
+> 2. **Buy-and-hold:** its returns and funding show `nan`, so the whole table is
+>    invalid.
+>
+> Nothing has been fixed or rerun. The user needs to decide first. See
+> [phase-2-progress.md](phase-2-progress.md).
+
 > **Survivorship bias:** The main results use past watchlists, rebuilt each month using only earlier volume. They include coins that later faded or were delisted. Some bias can remain: contract types come from today's records (plus the user's decisions on five contracts), fees and rules are today's, and it covers only Binance USDT perpetuals. **The open interest groups cover only today's 21 coins, so they're still biased.** The always-included coins were chosen with hindsight, so they're reported separately.
 
 > **Warning:** **Some archive candles are unreliable.** 19 times are excluded for every coin, and 8 more candles for single coins. They count as missing. The full list is near the end.
