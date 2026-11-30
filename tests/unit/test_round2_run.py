@@ -7,14 +7,17 @@ from pathlib import Path
 import numpy as np
 import pandas as pd
 import pytest
+from lookahead import make_market
 from test_backtest import COSTLY
 from test_rotation_study import BTC, COINS, LISTS
 from test_rotation_study import make_data as rotation_data
 from test_round2_trades import FOLDS, GRID, make_signals
 
-from signalbot.config import PROJECT_ROOT
+from signalbot.config import PROJECT_ROOT, load_config
+from signalbot.marketdata.funding import FundingHistory
 from signalbot.marketdata.history import load_excluded_candles
 from signalbot.research import (
+    hold_run,
     matched,
     rotation_study,
     round2,
@@ -22,8 +25,11 @@ from signalbot.research import (
     slow_walkforward,
 )
 from signalbot.research.buyhold import HoldResult
-from signalbot.research.dataset import Dataset
+from signalbot.research.dataset import Dataset, build_dataset
 from signalbot.research.dev_report import HOLDOUT_NOTE, rule_variants
+from signalbot.research.fingerprint import data_fingerprint, settings_fingerprint
+from signalbot.research.hold_run import History
+from signalbot.research.metrics import Period
 from signalbot.research.report import DataSource, write_report
 from signalbot.research.round2 import Round2, RunInfo
 from signalbot.research.round2_report import side_totals
@@ -41,6 +47,7 @@ from signalbot.research.round2_run import (
     reference_holds,
 )
 from signalbot.research.trials import TRIAL_LOG, Trial, TrialLog, TrialLogChanged
+from signalbot.research.walkforward import Fold
 from signalbot.setups.base import LONG, SHORT
 from signalbot.setups.relative_strength import ROTATIONS
 from signalbot.setups.slow import SLOW_STRATEGIES
@@ -422,6 +429,102 @@ def test_nothing_is_read_if_the_code_plan_or_log_is_wrong(
         pass
     with pytest.raises(AlreadyRun):
         start(CODE, good)
+
+
+NAMES = ("BTCUSDT", *(f"C{number:02}USDT" for number in range(19)))
+
+
+def test_the_whole_command_on_made_up_history(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Everything except the database. The real run happens only once."""
+    source = make_market(days=212, coins=NAMES, seed=3)
+    june, july, end = (pd.Timestamp(f"2026-0{m}-01", tz="UTC") for m in (6, 7, 8))
+    april = pd.Timestamp("2026-04-15", tz="UTC")
+    assert source.end == end
+    folds = [
+        Fold("1: first", Period(april, june), Period(june, july)),
+        Fold("2: second", Period(april + pd.DateOffset(days=16), july), Period(july, end)),
+    ]
+    months = pd.date_range("2026-04-01", "2026-07-01", freq="MS")
+
+    def history(_: object) -> History:
+        # A coin that stops trading, and one with missing candles and funding.
+        candles = {name: frame.copy() for name, frame in source.candles.items()}
+        candles["C05USDT"].loc[june + pd.Timedelta(days=9) :, "volume"] = 0.0
+        candles["C06USDT"] = candles["C06USDT"].drop(candles["C06USDT"].index[15_000:15_010])
+        funding = {name: source.coin(name).funding for name in NAMES}
+        gap = (june + pd.Timedelta("4h"), june + pd.Timedelta("12h"))
+        rates = funding["C07USDT"].rates
+        missing = rates[(rates.index <= gap[0]) | (rates.index >= gap[1])]
+        funding["C07USDT"] = FundingHistory(missing, (gap,))
+        return History(end, {m.date(): NAMES for m in months}, NAMES, {}, candles, funding)
+
+    made = history(None)
+    config = load_config()
+    start = {"start": april, "end": end, "btc": "BTCUSDT", "block_alt_longs": True}
+    markets = build_dataset(made.candles, made.funding, made.lists, [], **start).markets
+    holds = hold_run.run_holds(
+        markets, made.lists, config.backtest, june, end, TrialLog(tmp_path / "other.jsonl"),
+        rules="r", settings="s", details={},
+    )  # fmt: skip
+    expected = {
+        name: {key: getattr(hold, key) for key in ("total_return", "max_drawdown", "costs")}
+        for name, hold in holds.items()
+    }
+    inputs = {
+        "data": data_fingerprint(made.candles, made.funding),
+        "watchlists": hold_run.lists_fingerprint(made.lists),
+        "data_until": end.isoformat(),
+        "settings": settings_fingerprint(config.backtest, config.regime),
+    }
+    trials = copied_log(tmp_path)
+    for name, value in {
+        "load_history": history,
+        "TRIAL_LOG": trials.path,
+        "REPORT": tmp_path / "report.md",
+        "DEVELOPMENT_START": april,
+        "DEVELOPMENT_END": end,
+        "make_folds": lambda: list(folds),
+        "reference_holds": lambda _: (inputs, expected),
+    }.items():
+        monkeypatch.setattr(round2_run, name, value)
+    monkeypatch.setattr(round2, "make_folds", lambda: list(folds))
+    monkeypatch.setattr(round2, "final_training", lambda: folds[-1].train)
+    monkeypatch.setattr(round2.Round2.__init__, "__defaults__", (3,))
+    use_every_fold(monkeypatch)
+
+    path = develop_round_2(None, config, CODE, round2_run.PLAN_COMMIT)
+    text = path.read_text(encoding="utf-8")
+    assert "**Rule variants: 176 before round 2, and 196 now.**" in text
+    assert "They affect these coins: C07." in text
+    entries = [e for e in trials.entries() if e["event"] == "started"][760:]
+    assert all(e["details"]["plan"] == round2_run.PLAN_SHA256 for e in entries)
+    assert all(e["details"]["plan_commit"] == round2_run.PLAN_COMMIT for e in entries)
+    # The baselines come first, before any strategy.
+    assert [e["trial"]["strategy"] for e in entries[:3]] == ["buy-and-hold"] * 2 + ["H1"]
+    assert trials.counts().failed == 0
+    with pytest.raises(AlreadyRun):
+        develop_round_2(None, config, CODE, round2_run.PLAN_COMMIT)
+
+    # A baseline that doesn't match stops the run before any strategy.
+    second = tmp_path / "second"
+    second.mkdir()
+    other = copied_log(second)
+    monkeypatch.setattr(round2_run, "TRIAL_LOG", other.path)
+    expected["BTC"]["costs"] += 1e-9
+    with pytest.raises(BaselinesChanged, match="costs"):
+        develop_round_2(None, config, CODE, round2_run.PLAN_COMMIT)
+    assert rule_variants(other) == 176
+    # Different data stops it before anything runs.
+    third = tmp_path / "third"
+    third.mkdir()
+    untouched = copied_log(third)
+    monkeypatch.setattr(round2_run, "TRIAL_LOG", untouched.path)
+    inputs["data"] = "d" * 64
+    with pytest.raises(BaselinesChanged, match="don't match round 1"):
+        develop_round_2(None, config, CODE, round2_run.PLAN_COMMIT)
+    assert untouched.counts().runs == 760
 
 
 def test_random_runs_match_the_plan() -> None:
