@@ -579,8 +579,8 @@ passes.**
 | Plan committed by itself | Done (`285d99d`), before any code |
 | 1. Holdout wording, new features and look-ahead tests | Done (`fe996e2`) |
 | 2. H1 and H3 signals, exits, walk-forward and random matching | Done |
-| 3. H2 scores and portfolio | Next |
-| 4. Pass rules, log, report, full made-up run and calibration | - |
+| 3. H2 scores and portfolio | Done |
+| 4. Calibration, pass rules, log, report and full made-up run | Next. **Calibration comes first** |
 | 5. Review, full tests and final code | - |
 | 6. One real run, then **STOP for the user's review** | - |
 
@@ -596,9 +596,16 @@ passes.**
 - **`research/matched.py`:** random entries. As a check, each real trade must exactly
   match its own random entry, or the code stops.
 - **`research/resampling.py`:** p-values, Sharpe ratios and the block bootstrap.
+- **`setups/relative_strength.py`:** H2's scores and weights.
+- **`backtest/rotation.py`:** H2's portfolio engine. It checks that every coin's result
+  adds up to the total, and refuses results that aren't finite.
+- **`research/rotation_study.py`:** H2's decisions, walk-forward and random portfolios.
 
-**Detail the plan left open for H1**, decided before seeing any returns: if the regime
-blocks a signal, it waits for the next allowed close in the same episode.
+**Details the plan left open for H2**, decided before seeing any returns:
+- Order sizes use the decision row's close. Fills use the next open.
+- If a coin isn't trading when its position must close, the order waits until it trades
+  again. New or larger positions are skipped, not opened late.
+- Missing funding is charged when the gap ends, on the largest value held during it.
 
 ## Open issues
 
