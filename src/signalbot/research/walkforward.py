@@ -163,10 +163,10 @@ def train_score(
         raise RuntimeError(f"{len(late)} training trades finish after the training period")
     count = len(result.trades)
     average = sum(t.r for t in result.trades) / count if count else None
-    return TrainScore(variant.name, count, average, _breakdown(result.trades))
+    return TrainScore(variant.name, count, average, breakdown(result.trades))
 
 
-def _breakdown(trades: Sequence[Trade]) -> Breakdown | None:
+def breakdown(trades: Sequence[Trade]) -> Breakdown | None:
     if not trades:
         return None
     count = len(trades)

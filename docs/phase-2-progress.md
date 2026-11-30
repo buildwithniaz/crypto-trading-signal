@@ -477,9 +477,7 @@ didn't borrow, but not funding. The bug is now fixed (see the next section).
 
 ### Round 1 finished (30 November 2026)
 
-**START HERE in a new session, then read "Publishing" below. STOP: the user is
-planning round 2.** Don't start new
-strategies, change rules or run backtests before that plan is approved.
+**Round 2 comes next. Start at "Round 2" below.**
 
 **The user's decisions**
 - Fix buy-and-hold, then rerun and log only buy-and-hold. Don't rerun step 9.
@@ -563,6 +561,44 @@ strategies, change rules or run backtests before that plan is approved.
 - **Public access:** the user must say "make it public" before the repository is made
   public. Then turn on GitHub's private vulnerability reporting, which `SECURITY.md`
   needs.
+
+## Round 2 (branch `feat/round-2`)
+
+**START HERE in a new session, then read the approved plan in
+[phase-2-round-2-plan.md](phase-2-round-2-plan.md).** Don't change its rules. Publishing
+is paused, so don't push.
+
+**Decisions (30 November 2026):** 1-5 are approved as recommended, and **6 was changed**.
+A strategy that passes every development test but can't be confirmed by the holdout may
+use paper trading as its confirmation test on new data. **Before it starts, the user must
+approve a separate plan with its pass rules. No real-money signals until paper trading
+passes.**
+
+| Step | Status |
+|---|---|
+| Plan committed by itself | Done (`285d99d`), before any code |
+| 1. Holdout wording, new features and look-ahead tests | Done (`fe996e2`) |
+| 2. H1 and H3 signals, exits, walk-forward and random matching | Done |
+| 3. H2 scores and portfolio | Next |
+| 4. Pass rules, log, report, full made-up run and calibration | - |
+| 5. Review, full tests and final code | - |
+| 6. One real run, then **STOP for the user's review** | - |
+
+**Built**
+- **Starting tests:** 1,204 passed and none were skipped (3 opt-in live tests not run).
+- **`setups/slow.py`:** H1 and H3. They're not in `STRATEGIES`, so round 1 and the live
+  scanner don't use them.
+- **Exits:** signal columns (`stop_atr`, `hold_bars`, `trail_atr`) set each trade's exit
+  rules. `Entry` and `Trade` have no new fields, and every saved hash still matches.
+- **`research/slow_walkforward.py`:** chooses variants, and lets test trades continue
+  into the next test period. The last entry limit is based on the signal's time, so a
+  15-minute delay doesn't drop the last signals.
+- **`research/matched.py`:** random entries. As a check, each real trade must exactly
+  match its own random entry, or the code stops.
+- **`research/resampling.py`:** p-values, Sharpe ratios and the block bootstrap.
+
+**Detail the plan left open for H1**, decided before seeing any returns: if the regime
+blocks a signal, it waits for the next allowed close in the same episode.
 
 ## Open issues
 
