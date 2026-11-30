@@ -11,7 +11,8 @@
 > 2. **Buy-and-hold:** its returns and funding show `nan`, so the whole table is
 >    invalid.
 >
-> Nothing has been fixed or rerun. The user needs to decide first. See
+> The user has approved fixing both bugs and running step 9 again. At the time
+> of this note, neither has been done. See
 > [phase-2-progress.md](phase-2-progress.md).
 
 > **Survivorship bias:** The main results use past watchlists, rebuilt each month using only earlier volume. They include coins that later faded or were delisted. Some bias can remain: contract types come from today's records (plus the user's decisions on five contracts), fees and rules are today's, and it covers only Binance USDT perpetuals. **The open interest groups cover only today's 21 coins, so they're still biased.** The always-included coins were chosen with hindsight, so they're reported separately.
