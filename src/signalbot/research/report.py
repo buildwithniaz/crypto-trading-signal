@@ -67,6 +67,9 @@ class Report:
     trials: TrialCounts
     strategies: Sequence[StrategyResult]
     warnings: Sequence[str] = ()
+    # Markdown lines: shown after the header, and after the strategies.
+    summary: Sequence[str] = ()
+    sections: Sequence[str] = ()
 
     def __post_init__(self) -> None:
         if not self.survivorship.strip():
@@ -81,7 +84,14 @@ class Report:
 def write_report(report: Report, path: Path) -> None:
     """Write the report to `path`, with its charts in a folder beside it."""
     charts = path.parent / f"{path.stem}-charts"
-    lines = [f"# {report.title}", "", *_header(report), *_overview(report)]
+    lines = [
+        f"# {report.title}",
+        "",
+        *_header(report),
+        *report.summary,
+        *_sources(report),
+        *_overview(report),
+    ]
     for strategy in report.strategies:
         image = charts / f"{_slug(f'{strategy.name}-{strategy.variant}')}.png"
         period = strategy.period
@@ -92,6 +102,7 @@ def write_report(report: Report, path: Path) -> None:
             image,
         )
         lines += _strategy(strategy, f"{charts.name}/{image.name}")
+    lines += report.sections
     path.parent.mkdir(parents=True, exist_ok=True)
     path.write_text("\n".join(lines).rstrip() + "\n", encoding="utf-8", newline="\n")
 
@@ -115,9 +126,14 @@ def _header(report: Report) -> list[str]:
         "more likely it is that one looks good by luck.** The 95% ranges below don't "
         "correct for this.",
         "",
+    ]
+
+
+def _sources(report: Report) -> list[str]:
+    return [
         "## Data sources",
         "",
-        *_table(
+        *table(
             ["Data", "Source", "First", "Last"],
             [[s.name, s.source, _time(s.first), _time(s.last)] for s in report.sources],
         ),
@@ -145,7 +161,7 @@ def _overview(report: Report) -> list[str]:
         "count. Each strategy has its own portfolio, so running them all in one portfolio "
         "would give fewer trades than the total.",
         "",
-        *_table(["Strategy", "Trades", "Trades per week"], per_week),
+        *table(["Strategy", "Trades", "Trades per week"], per_week),
     ]
 
 
@@ -189,7 +205,7 @@ def _skipped(item: StrategyResult) -> list[str]:
     if not reasons:
         return [*lines, "None.", ""]
     rows = [[reason, str(count)] for reason, count in reasons.most_common()]
-    return [*lines, *_table(["Reason", "Signals"], rows)]
+    return [*lines, *table(["Reason", "Signals"], rows)]
 
 
 def _flags(trades: list[Trade]) -> list[str]:
@@ -198,7 +214,7 @@ def _flags(trades: list[Trade]) -> list[str]:
     if not flags:
         return [*lines, "None.", ""]
     rows = [[flag, str(count)] for flag, count in flags.most_common()]
-    return [*lines, *_table(["Flag", "Trades"], rows)]
+    return [*lines, *table(["Flag", "Trades"], rows)]
 
 
 def _metric_tables(rows: Mapping[str, Metrics]) -> list[str]:
@@ -234,14 +250,14 @@ def _metric_tables(rows: Mapping[str, Metrics]) -> list[str]:
             ]
         )
     return [
-        *_table(
+        *table(
             [
                 "", "Trades", "Per week", "Win rate", "Expectancy (R)", "95% range (R)",
                 "Expectancy (% of equity)", "Profit factor",
             ],  # fmt: skip
             results,
         ),
-        *_table(
+        *table(
             [
                 "", "Gross R", "Slippage (R)", "Fees (R)", "Funding (R)", "Max drawdown",
                 "Longest losing streak", "Exposure",
@@ -256,7 +272,7 @@ def _metric_tables(rows: Mapping[str, Metrics]) -> list[str]:
     ]
 
 
-def _table(headers: list[str], rows: list[list[str]]) -> list[str]:
+def table(headers: list[str], rows: list[list[str]]) -> list[str]:
     def line(cells: list[str]) -> str:
         return "| " + " | ".join(cell.replace("|", "\\|") for cell in cells) + " |"
 

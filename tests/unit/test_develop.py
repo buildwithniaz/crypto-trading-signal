@@ -1,0 +1,291 @@
+"""The whole of step 9 on made-up data. Every run must be in the trial log."""
+
+import json
+from dataclasses import replace
+from pathlib import Path
+
+import numpy as np
+import pandas as pd
+import pytest
+from lookahead import make_market
+from test_backtest import COSTLY, FREE
+from test_walkforward import DAY, GRID, START, A, make_data, table
+
+from signalbot.marketdata.history import load_excluded_candles
+from signalbot.marketdata.oi import STATUS_CODES
+from signalbot.research import develop, run
+from signalbot.research.buyhold import buy_and_hold
+from signalbot.research.dataset import Dataset, build_dataset
+from signalbot.research.dev_report import (
+    ExtraResult,
+    rule_variants,
+    sections,
+    strategy_results,
+    summary,
+)
+from signalbot.research.develop import RunInfo, Study
+from signalbot.research.metrics import Period
+from signalbot.research.report import DataSource, Report, write_report
+from signalbot.research.trials import TrialLog
+from signalbot.research.walkforward import Fold
+from signalbot.setups.library import STRATEGIES
+from signalbot.version import CodeVersion
+
+FOLDS = [
+    Fold("1: first", Period(START, START + 30 * DAY), Period(START + 30 * DAY, START + 45 * DAY)),
+    Fold(
+        "2: second",
+        Period(START + 15 * DAY, START + 45 * DAY),
+        Period(START + 45 * DAY, START + 60 * DAY),
+    ),
+]
+
+
+@pytest.fixture(scope="module")
+def data() -> Dataset:
+    """Only A's setup, with funding and OI that are sometimes missing."""
+    base = make_data({"A": table(1, 0.0004), "B": table(2, 0.0004), "C": table(3, 0.0004)})
+    random = np.random.default_rng(5)
+    coins = {}
+    for name, coin in base.coins.items():
+        signals = {}
+        for key, found in coin.signals.items():
+            size = len(found)
+            found = found.assign(
+                funding_8h=random.normal(0, 0.001, size),
+                funding_above=random.uniform(0, 1, size),
+                funding_below=random.uniform(0, 1, size),
+                oi_change_4h=random.normal(0, 0.01, size),
+                oi_status=random.choice(list(STATUS_CODES.values()), size).astype(float),
+            )
+            found.loc[found.index[::5], "funding_above"] = np.nan
+            signals[key] = found
+        coins[name] = replace(coin, signals=signals)
+    return Dataset(GRID, coins)
+
+
+@pytest.fixture
+def study(
+    data: Dataset, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> Study:
+    monkeypatch.setattr(develop, "make_folds", lambda: list(FOLDS))
+    monkeypatch.setattr(develop, "final_training", lambda: FOLDS[-1].train)
+    monkeypatch.setattr(develop, "OI_START", START + DAY)
+    log = TrialLog(tmp_path / "trials.jsonl")
+    info = RunInfo("rules", "settings", {"data": "made up"})
+    return Study(data, FREE, log, info, frozenset({"A", "B"}), random_runs=4)
+
+
+def test_every_run_is_logged_before_it_starts(
+    study: Study, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    real_test, real_train = develop.run_test, develop.train_score
+    real_random = develop.random_entries
+    seen = []
+
+    def check(real):  # noqa: ANN001, ANN202
+        def spy(*arguments, **options):  # noqa: ANN002, ANN003, ANN202
+            last = study.trials.entries()[-1]
+            assert last["event"] == "started"
+            assert last["details"]["data"] == "made up"
+            seen.append(last["details"]["purpose"])
+            return real(*arguments, **options)
+
+        return spy
+
+    monkeypatch.setattr(develop, "run_test", check(real_test))
+    monkeypatch.setattr(develop, "train_score", check(real_train))
+    monkeypatch.setattr(develop, "random_entries", check(real_random))
+    result = study.run(A)
+    assert result.main.metrics.trades > 0
+    for purpose in (
+        "walk-forward: training", "walk-forward test", "entry 15 minutes later",
+        "2x slippage", "3x slippage", "without portfolio limits", "random-entry baseline",
+    ):  # fmt: skip
+        assert purpose in seen, purpose
+    counts = study.trials.counts()
+    assert counts.failed == 0
+    # Each of A's six variants, with each of the four filters.
+    assert rule_variants(study.trials) == 24
+    text = study.trials.path.read_text(encoding="utf-8")
+    assert all(json.loads(line) for line in text.splitlines())
+
+
+def test_all_planned_variants_would_make_88() -> None:
+    assert 4 * sum(len(strategy.variants) for strategy in STRATEGIES.values()) == 88
+
+
+def test_failed_run_stays_in_the_log(study: Study, monkeypatch: pytest.MonkeyPatch) -> None:
+    def fail(*_, **__):  # noqa: ANN002, ANN003, ANN202
+        raise MemoryError("stopped")
+
+    monkeypatch.setattr(develop, "train_score", fail)
+    with pytest.raises(MemoryError):
+        study.run(A)
+    assert study.trials.counts().failed == 1
+
+
+def test_reruns_keep_the_same_trial_but_record_their_options(study: Study) -> None:
+    study.run(A)
+    started = [e for e in study.trials.entries() if e["event"] == "started"]
+    tests = [
+        e for e in started
+        if e["trial"]["variant"] == "walk-forward selection" and e["trial"]["filters"] == "none"
+        and not e["details"]["purpose"].startswith("comparison")
+    ]  # fmt: skip
+    assert len(tests) == 5
+    assert len({json.dumps(e["trial"], sort_keys=True) for e in tests}) == 1
+    assert {e["details"]["slippage_multiplier"] for e in tests} == {1.0, 2.0, 3.0}
+    assert [e for e in tests if e["details"].get("entry_delay_bars") == 1]
+    assert [e for e in tests if e["details"].get("portfolio") is False]
+
+
+def test_comparisons_cover_each_group_and_are_never_used_for_promotion(study: Study) -> None:
+    result = study.run(A)
+    groups: dict[str, list[str]] = {}
+    for item in result.comparisons:
+        groups.setdefault(item.group, []).append(item.chosen.value)
+    assert list(groups.values()) == [
+        ["none", "funding"],
+        ["none", "funding"],
+        # Only the second fold has OI for all of its training.
+        ["none", "funding", "oi", "funding+oi"],
+        ["none", "funding", "oi", "funding+oi"],
+    ]
+    for item in result.comparisons:
+        assert len(item.choices) == (1 if item.group.startswith("OI") else 2)
+    # The first comparison repeats the main test, so the results must match.
+    assert result.comparisons[0].metrics == result.main.metrics
+    assert result.comparisons[0].choices == result.choices
+
+
+def test_fold_metrics_include_every_fold_and_add_up(study: Study) -> None:
+    result = study.run(A)
+    assert list(result.folds) == [fold.name for fold in FOLDS]
+    assert sum(m.trades for m in result.folds.values()) == result.main.metrics.trades
+
+
+def test_strategy_without_a_choice_is_rejected_not_an_error(
+    study: Study, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.setattr(develop, "choose", lambda *_: None)
+    result = study.run(A)
+    assert result.main.metrics.trades == 0
+    assert result.random is None
+    assert not result.passed
+    assert not any(check.passed for check in result.checks)
+
+
+@pytest.mark.parametrize("trades", [True, False])
+def test_full_report(
+    study: Study, data: Dataset, tmp_path: Path, monkeypatch: pytest.MonkeyPatch, trades: bool
+) -> None:
+    if not trades:
+        monkeypatch.setattr(develop, "choose", lambda *_: None)
+    study.config = COSTLY if trades else FREE
+    result = study.run(A)
+    start, end = FOLDS[0].test.start, FOLDS[-1].test.end
+    # Start on the first day of a month, which buy-and-hold needs.
+    month = pd.Timestamp("2024-02-01", tz="UTC")
+    holds = {"BTC": buy_and_hold(data.markets, {month.date(): ["A"]}, FREE, month, end)}
+    path = tmp_path / "report.md"
+    write_report(
+        Report(
+            title="Test", purpose="Test", generated=end, data_as_of=end,
+            code=CodeVersion("c" * 40, False, "r" * 64), settings="s" * 64, data="d" * 64,
+            sources=[DataSource("Candles", "made up", start, end)],
+            survivorship="Made up.", trials=study.trials.counts(),
+            strategies=strategy_results([result], data.markets, study.config),
+            summary=summary([result], holds, rule_variants(study.trials)),
+            sections=sections([result], [ExtraResult("A-1h", result.main.metrics)]),
+        ),
+        path,
+    )  # fmt: skip
+    text = path.read_text(encoding="utf-8")
+    assert text.splitlines()[2].startswith("> **Survivorship bias:**")
+    for heading in (
+        "## Result", "### Promotion tests", "### Random entries", "### Buy and hold",
+        "## Signal frequency", "### Walk-forward fold", "## Cost and portfolio tests",
+        "## Chosen variants", "## Do funding and OI filters help?",
+        "## Always-included coins (chosen with hindsight)",
+    ):  # fmt: skip
+        assert heading in text, heading
+    assert text.index("## Result") < text.index("## Data sources")
+    assert "**24 rule variants**" in text
+    assert "OI survivorship bias" in text
+    assert "The holdout hasn't been opened" in text
+    assert "nan" not in text.lower().replace("finance", "")
+    # Every table row has the same number of cells as its header.
+    width = None
+    for line in text.splitlines():
+        if not line.startswith("|"):
+            width = None
+        else:
+            cells = line.count("|") - line.count("\\|")
+            width = width or cells
+            assert cells == width, line
+    if not trades:
+        assert "**No edge found." in text
+
+
+# --- the dataset and the real run ----------------------------------------------------
+
+
+def test_dataset_keeps_only_signals_from_listed_months() -> None:
+    market = make_market(days=160, coins=("AUSDT", "BTCUSDT"), seed=4, volume_spread=1.5)
+    coins = {name: market.coin(name) for name in market.candles}
+    months = pd.date_range(START.replace(year=2026), market.end, freq="MS")
+    everything = {m.date(): ["AUSDT"] for m in months}
+    only_may = {pd.Timestamp("2026-05-01").date(): ["AUSDT"]}
+
+    def build(lists) -> Dataset:  # noqa: ANN001
+        return build_dataset(
+            market.candles, {n: c.funding for n, c in coins.items()}, lists,
+            list(STRATEGIES.values()), start=pd.Timestamp("2026-04-10", tz="UTC"),
+            end=market.end, btc="BTCUSDT", block_alt_longs=True,
+            open_interest=coins["AUSDT"].open_interest, oi_symbols={"AUSDT": "AUSDT"},
+        )  # fmt: skip
+
+    full, may = build(everything), build(only_may)
+    assert set(full.coins["AUSDT"].signals) == {
+        (s.name, v.rule) for s in STRATEGIES.values() for v in s.variants
+    }
+    for key, found in full.coins["AUSDT"].signals.items():
+        # Nothing from before the grid starts, when the lists also apply.
+        assert (found.index >= full.times[0]).all()
+        expected = found[(found.index.month == 5)]
+        pd.testing.assert_frame_equal(may.coins["AUSDT"].signals[key], expected)
+        # Warm-up and 4h regimes are known from the start.
+    assert (full.coins["AUSDT"].regime[-100:] != 0).all()
+    # BTC sets regimes, but it can't trade if it isn't listed.
+    assert all(table.empty for table in full.coins["BTCUSDT"].signals.values())
+    found = pd.concat(full.coins["AUSDT"].signals.values())
+    assert (found["oi_status"] == STATUS_CODES["ok"]).any()
+    assert may.coins["AUSDT"].eligible.sum() == 31 * 96
+
+
+def test_real_run_refuses_uncommitted_code_before_reading_anything() -> None:
+    with pytest.raises(run.UncommittedCode):
+        run.develop(None, None, CodeVersion("c", True, "r"))  # type: ignore[arg-type]
+
+
+def test_excluded_candles_and_the_uncertain_list_are_always_reported(study: Study) -> None:
+    result = study.run(A)
+    excluded = load_excluded_candles()
+    lines = run._excluded(excluded)
+    rows = [line for line in lines if line.startswith("| 20")]
+    assert len(rows) == sum(len(times) for times in excluded.values())
+    assert "| 2025-01-14 13:30 | every coin |" in rows
+    warning = run._warnings(study.data, [result], excluded)[0]
+    assert f"{len(excluded['*'])} times are excluded for every coin" in warning
+
+    trade = result.main.result.trades[0]
+    entry = replace(
+        trade.entry, symbol="DOTUSDT", signal_time=pd.Timestamp("2023-12-31 23:45", tz="UTC")
+    )
+    later = replace(entry, signal_time=pd.Timestamp("2024-01-01", tz="UTC"))
+    trades = tuple(replace(trade, entry=e) for e in (entry, later))
+    main = replace(result.main, result=replace(result.main.result, trades=trades))
+    table_rows = run._list_check([replace(result, main=main)])
+    assert "| A-1h | DOT | 1 |" in table_rows
+    assert "| A-1h | SUI | 0 |" in table_rows

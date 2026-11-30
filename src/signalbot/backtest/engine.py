@@ -47,6 +47,8 @@ class RunOptions:
     entry_delay_bars: int = 0
     # False ignores portfolio limits and sizes every trade from the starting equity.
     portfolio: bool = True
+    # False returns an empty equity curve. This saves time when only trades matter.
+    curve: bool = True
 
 
 def run_backtest(
@@ -55,20 +57,34 @@ def run_backtest(
     config: BacktestConfig,
     options: RunOptions,
 ) -> BacktestResult:
-    """`signals` has one table per coin, from `find_signals`."""
+    """`signals` has one table per coin, from `find_signals`.
+
+    An optional `target_r` column sets each signal's own target. Walk-forward
+    testing needs this, because each fold can use a different variant.
+    """
     if not markets:
         raise ValueError("no coins to test")
     times = next(iter(markets.values())).times
     if any(not market.times.equals(times) for market in markets.values()):
         raise ValueError("every coin must use the same times")
 
-    planned: dict[int, list[tuple[str, pd.Timestamp, pd.Series]]] = {}
+    # Plain dicts are much faster here than a pandas row for each signal.
+    planned: dict[int, list[tuple[str, pd.Timestamp, dict[str, float]]]] = {}
     for symbol, table in signals.items():
-        for signal_time, signal in table.iterrows():
-            entry_time = signal_time + options.entry_delay_bars * BAR
-            row = int(times.get_indexer([entry_time])[0])
-            if options.entry_start <= entry_time < options.entry_end and row >= 0:
-                planned.setdefault(row, []).append((symbol, signal_time, signal))
+        if table.empty:
+            continue
+        entry_times = table.index + options.entry_delay_bars * BAR
+        rows = times.get_indexer(entry_times)
+        wanted = (
+            (entry_times >= options.entry_start)
+            & (entry_times < options.entry_end)
+            & (rows >= 0)
+        )
+        records = table.to_dict("records")
+        for number in np.flatnonzero(wanted):
+            planned.setdefault(int(rows[number]), []).append(
+                (symbol, table.index[number], records[number])
+            )
 
     cash = config.starting_equity
     open_trades: list[Trade] = []  # these count towards the limits
@@ -99,9 +115,10 @@ def run_backtest(
             if options.portfolio:
                 open_trades.append(outcome)
                 unsettled.append(outcome)
-    return BacktestResult(
-        tuple(trades), tuple(skipped), equity_curve(trades, markets, times, config)
-    )
+    curve = pd.Series(dtype=float)
+    if options.curve:
+        curve = equity_curve(trades, markets, times, config)
+    return BacktestResult(tuple(trades), tuple(skipped), curve)
 
 
 def _volume(market: CoinMarket, row: int) -> float:
@@ -114,7 +131,7 @@ def _try_entry(
     options: RunOptions,
     market: CoinMarket,
     signal_time: pd.Timestamp,
-    signal: pd.Series,
+    signal: dict[str, float],
     row: int,
     equity: float,
     open_trades: list[Trade],
@@ -172,7 +189,7 @@ def _try_entry(
         quantity=quantity,
         risk=quantity * distance,
         stop=stop,
-        target_r=options.target_r,
+        target_r=float(signal.get("target_r", options.target_r)),
         time_stop_bars=int(options.time_stop / BAR),
         equity=equity,
         context={name: float(signal[name]) for name in SAVED if name in signal},

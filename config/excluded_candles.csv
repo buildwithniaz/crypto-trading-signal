@@ -1,0 +1,28 @@
+market_id,open_time,reason
+ARBUSDT,2023-09-19T16:00:00+00:00,archive and API differ
+XRPUSDT,2023-09-20T13:15:00+00:00,archive and API differ
+*,2023-11-10T08:15:00+00:00,archive and API differ for 20 coins
+*,2023-11-10T15:00:00+00:00,archive and API differ for 37 coins
+BTCUSDT,2023-11-10T15:15:00+00:00,archive and API differ
+BTCUSDT,2023-11-10T15:30:00+00:00,archive and API differ
+BTCUSDT,2023-11-10T15:45:00+00:00,archive and API differ
+BTCUSDT,2023-11-10T16:00:00+00:00,archive and API differ
+BTCUSDT,2023-11-10T16:15:00+00:00,archive and API differ
+*,2023-11-10T16:30:00+00:00,archive and API differ for 38 coins
+*,2023-11-14T11:15:00+00:00,archive and API differ for 5 coins
+*,2024-03-27T12:15:00+00:00,archive and API differ for 38 coins
+*,2024-03-27T12:30:00+00:00,archive and API differ for 38 coins
+*,2024-03-28T10:30:00+00:00,archive and API differ for 15 coins
+*,2024-03-28T11:00:00+00:00,archive and API differ for 17 coins
+*,2024-03-28T11:45:00+00:00,archive and API differ for 39 coins
+*,2024-03-28T12:30:00+00:00,archive and API differ for 14 coins
+*,2024-10-28T20:00:00+00:00,archive and API differ for 39 coins
+*,2024-10-28T20:15:00+00:00,archive and API differ for 39 coins
+*,2024-10-28T20:30:00+00:00,archive and API differ for 39 coins
+*,2024-10-28T20:45:00+00:00,archive and API differ for 39 coins
+*,2024-10-28T21:00:00+00:00,archive and API differ for 39 coins
+*,2025-01-14T13:30:00+00:00,archive and API differ for 35 coins
+*,2025-01-14T15:00:00+00:00,archive and API differ for 35 coins
+TRUMPUSDT,2025-01-28T23:45:00+00:00,archive and API differ
+*,2025-01-29T01:15:00+00:00,archive and API differ for 35 coins
+*,2025-01-29T02:30:00+00:00,archive and API differ for 35 coins

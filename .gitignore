@@ -31,6 +31,8 @@ logs/
 *.feather
 *.csv
 !tests/fixtures/**/*.csv
+# Backtest results depend on this list, so it must be tracked.
+!config/excluded_candles.csv
 
 # Claude Code personal settings
 .claude/settings.local.json

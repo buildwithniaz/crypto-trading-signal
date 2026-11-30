@@ -1,6 +1,7 @@
 """Every run is logged, and changes to earlier lines are detected."""
 
 import json
+import subprocess
 from dataclasses import replace
 from pathlib import Path
 
@@ -141,6 +142,24 @@ def test_data_fingerprint_changes_with_any_input() -> None:
     ]
     results = [data_fingerprint(*inputs) for inputs in changed]
     assert len({original, *results}) == len(changed) + 1
+
+
+def test_data_fingerprint_changes_when_a_candle_is_excluded() -> None:
+    candles = make_market(days=2).candles
+    shorter = {"A": candles["A"].drop(candles["A"].index[50])}
+    assert data_fingerprint(shorter, {}) != data_fingerprint(candles, {})
+
+
+@pytest.mark.parametrize(
+    "path", ["config/settings.toml", "config/excluded_candles.csv", "docs/phase-2-trials.jsonl"]
+)
+def test_git_does_not_ignore_files_that_results_depend_on(path: str) -> None:
+    """Git hides ignored files, so the uncommitted-changes check would miss them."""
+    result = subprocess.run(
+        ["git", "check-ignore", "--no-index", "-q", path], cwd=PROJECT_ROOT, check=False
+    )
+    # 0 means ignored, 1 means not ignored, and anything else is an error.
+    assert result.returncode == 1
 
 
 def test_settings_fingerprint_changes_with_any_setting() -> None:

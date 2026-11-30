@@ -5,6 +5,7 @@ from datetime import UTC, date, datetime, timedelta
 from decimal import Decimal
 from pathlib import Path
 
+import pandas as pd
 import pytest
 from sqlalchemy import Engine, text
 from sqlalchemy.exc import IntegrityError
@@ -14,8 +15,10 @@ from signalbot.collector.kline_archive import FUNDING_PREFIX, PREFIX
 from signalbot.config import load_config
 from signalbot.db.readonly import RESEARCH_RELATIONS
 from signalbot.db.repository import Repository
+from signalbot.marketdata import history as history_module
 from signalbot.marketdata import scope as scope_module
 from signalbot.marketdata.history import (
+    load_excluded_candles,
     load_history_candles,
     load_history_funding,
     load_past_watchlists,
@@ -346,3 +349,66 @@ def test_months_cover_warmup_and_one_more_but_never_the_holdout() -> None:
     assert needed_months([date(2026, 8, 1)]) == ("2026-04", "2026-08")
     found = wanted_months({"AUSDT": [date(2024, 1, 1)], "BTCUSDT": [date(2024, 1, 1)]})
     assert found == {"AUSDT": ("2023-09", "2024-02"), "BTCUSDT": ("2022-11", "2026-08")}
+
+
+async def test_damaged_candles_are_missing_but_stay_in_the_database(clean: Engine) -> None:
+    await load(
+        clean,
+        Server(simple() | simple("BUSDT")),
+        {"AUSDT": ("2024-02", "2024-02"), "BUSDT": ("2024-02", "2024-02")},
+    )
+    first = pd.Timestamp("2024-02-01", tz="UTC")
+    second = first + M15
+    scope = development_scope()
+
+    def found(excluded: dict) -> dict[str, list]:
+        frames = load_history_candles(clean, ["AUSDT", "BUSDT"], scope, excluded)
+        return {coin: list(frame.index) for coin, frame in frames.items()}
+
+    assert found({}) == {"AUSDT": [first, second], "BUSDT": [first, second]}
+    assert found({"AUSDT": frozenset([first])}) == {"AUSDT": [second], "BUSDT": [first, second]}
+    assert found({"*": frozenset([second])}) == {"AUSDT": [first], "BUSDT": [first]}
+    assert found({"*": frozenset([second]), "BUSDT": frozenset([first])}) == {
+        "AUSDT": [first],
+        "BUSDT": [],
+    }
+    assert len(times(clean, "candles_15m")) == 2
+
+
+def test_excluded_list_is_used_by_default(
+    clean: Engine, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    insert_file(clean, "2024-02-01")
+    scope = development_scope()
+    assert len(load_history_candles(clean, ["AUSDT"], scope)["AUSDT"]) == 1
+    bad = {"AUSDT": frozenset([pd.Timestamp("2024-02-01", tz="UTC")])}
+    monkeypatch.setattr(history_module, "load_excluded_candles", lambda: bad)
+    assert load_history_candles(clean, ["AUSDT"], scope)["AUSDT"].empty
+
+
+@pytest.mark.parametrize(
+    "line",
+    [
+        "AUSDT,2024-02-01T00:00:00,why",  # no timezone
+        "AUSDT,2024-02-01T00:05:00+00:00,why",
+        "AUSDT,2024-02-01T00:00:00+00:00,",
+        "AUSDT,unknown,why",
+    ],
+)
+def test_bad_excluded_rows_are_refused(tmp_path: Path, line: str) -> None:
+    path = tmp_path / "excluded.csv"
+    path.write_text(f"market_id,open_time,reason\n{line}\n", encoding="utf-8")
+    with pytest.raises(ValueError):
+        load_excluded_candles(path)
+
+
+def test_saved_excluded_list_is_valid_and_before_the_holdout() -> None:
+    saved = load_excluded_candles()
+    assert all(time < HOLDOUT_START for found in saved.values() for time in found)
+    confirmed = {
+        pd.Timestamp(time, tz="UTC")
+        for time in (
+            "2025-01-14 13:30", "2025-01-14 15:00", "2025-01-29 01:15", "2025-01-29 02:30",
+        )
+    }  # fmt: skip
+    assert confirmed <= saved["*"]

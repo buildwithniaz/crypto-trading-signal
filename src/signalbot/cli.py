@@ -30,6 +30,7 @@ from signalbot.db.session import collector_lock, make_engine
 from signalbot.exchange.client import PublicExchange
 from signalbot.logging_setup import setup_logging
 from signalbot.regime.classifier import Regime
+from signalbot.research.run import develop
 from signalbot.scanner.scan import ScanResult, scan
 from signalbot.universe.build import (
     build_past_universe,
@@ -38,6 +39,7 @@ from signalbot.universe.build import (
     wanted_months,
 )
 from signalbot.universe.selector import refresh_universe
+from signalbot.version import code_version
 
 log = logging.getLogger(__name__)
 
@@ -125,6 +127,10 @@ def build_parser() -> argparse.ArgumentParser:
     actions.add_parser(
         "download-15m",
         help="download 15m candles and funding from before the holdout; safe to repeat",
+    )
+    commands.add_parser(
+        "develop",
+        help="run every development backtest and write the report; no holdout data",
     )
     commands.add_parser(
         "scan", help="print setups on the latest closed 15m bar; sends nothing"
@@ -360,6 +366,21 @@ async def _history(args: argparse.Namespace, engine: Engine, config: AppConfig) 
         )
 
 
+def _develop(config: AppConfig) -> int:
+    """Uses only the research login. It can't read the holdout."""
+    database = ResearchDatabaseSettings()
+    setup_logging(config.logging, [database.password.get_secret_value()])
+    engine = make_engine(database.url())
+    try:
+        print(f"Report saved: {develop(engine, config, code_version())}")
+        return 0
+    except Exception:
+        log.exception("development run failed")
+        return 1
+    finally:
+        engine.dispose()
+
+
 async def _execute(
     args: argparse.Namespace,
     config: AppConfig,
@@ -415,6 +436,8 @@ def main(argv: Sequence[str] | None = None) -> int:
 
     if args.command == "scan":
         return _scan(config)
+    if args.command == "develop":
+        return _develop(config)
 
     database = DatabaseSettings()
     setup_logging(config.logging, [database.password.get_secret_value()])

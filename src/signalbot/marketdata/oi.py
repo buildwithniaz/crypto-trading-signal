@@ -8,6 +8,7 @@
   conditions, so callers must still work without OI.
 """
 
+import hashlib
 import logging
 from collections.abc import Collection, Mapping
 from dataclasses import dataclass
@@ -81,6 +82,32 @@ class OpenInterestHistory:
         self.__readings = readings
         self.__timelines = timelines
         self.end = end
+
+    @property
+    def symbols(self) -> frozenset[str]:
+        return frozenset(self.__readings)
+
+    @property
+    def first(self) -> datetime:
+        return min(f.index[0] for f in self.__readings.values()).to_pydatetime()
+
+    @property
+    def last(self) -> datetime:
+        return max(f.index[-1] for f in self.__readings.values()).to_pydatetime()
+
+    def fingerprint(self) -> str:
+        """Changes if any reading, or when it can be used, changes. Shows no readings."""
+        digest = hashlib.sha256()
+        for symbol in sorted(self.__readings):
+            timeline = self.__timelines[symbol]
+            for part in (
+                self.__readings[symbol].astype(str),
+                timeline.states.to_frame("state"),
+                timeline.trusted_from.astype(str).to_frame("trusted"),
+            ):
+                digest.update(f"{symbol}|{len(part)}|".encode())
+                digest.update(pd.util.hash_pandas_object(part).to_numpy().tobytes())
+        return digest.hexdigest()
 
     def as_of(self, symbol: str, t: datetime) -> OpenInterestSnapshot:
         if t.tzinfo is None:

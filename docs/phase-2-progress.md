@@ -5,10 +5,13 @@ Read this first when resuming, then the approved plan in
 
 ## Rules that are easy to miss
 
-- **Ask before:** the 15m archive download, and opening the holdout
-  (2026-09-01 to 2026-11-29). Neither is approved yet.
-- Don't calculate strategy returns on real data until past watchlists are ready
-  (step 8). Use made-up data for performance checks.
+- **Ask before opening the holdout** (2026-09-01 to 2026-11-29). **It isn't
+  approved.** The user approved the 15m and funding download only for dates
+  before it. Don't add holdout data to the database.
+- Real backtests only through `signalbot develop`. It needs committed code, and
+  logs every run in `phase-2-trials.jsonl`. Commit that log after every run,
+  including failed ones. **Any change to the rule code or settings counts as
+  new variants.**
 - After each step, run `uv run pytest` with the database running. Database tests
   must not be skipped. Then update this file and commit.
 
@@ -24,8 +27,8 @@ Read this first when resuming, then the approved plan in
 | 5. Backtester and costs | Done (details below) |
 | 6. Metrics, trial log and report, including trades per week | Done (details below) |
 | 7. Setups B and C | Done (details below) |
-| 8. Past watchlists: daily data, **checkpoint**, then 15m data | **Waiting for the user at the checkpoint.** Daily data and lists are done; no 15m download |
-| 9. Walk-forward, baselines and development report | Not started |
+| 8. Past watchlists: daily data, **checkpoint**, then 15m data | Done (details below) |
+| 9. Walk-forward, baselines and development report | **In progress.** Code built; check the trial log for real runs |
 | 10. Review, then the holdout if approved | Not started |
 
 ## Step notes
@@ -246,9 +249,9 @@ test fail:
 
 ### Step 8, part 1: daily data and past watchlists (30 November 2026, local time)
 
-**Stopped at the checkpoint.** Read
-[phase-2-checkpoint-watchlists.md](phase-2-checkpoint-watchlists.md) first. **Don't
-download any 15m or funding archive files until the user approves.**
+The checkpoint report is
+[phase-2-checkpoint-watchlists.md](phase-2-checkpoint-watchlists.md). The user
+answered its questions on 30 November 2026 (see part 2).
 
 **Built** (commit `616e58c`; all 1,003 tests passed)
 - **`collector/kline_archive.py`:** lists archive files, and downloads and strictly
@@ -294,7 +297,87 @@ funding import with separate research tables, limited to the approved dates. Com
 shared coins with API data, including funding. Don't fill the 24 June 2026 funding
 gap, even if the archive has it. Then start step 9.
 
+### Step 8, part 2: final lists and 15m import (30 November 2026)
+
+**The user's decisions**
+- EOS, MATIC, RNDR, SXP and TOMO count as crypto.
+- Old and new symbols of the same coin never both count in one list. The one with
+  higher volume that month is kept, and any overlap is flagged.
+- The 15m and funding download is approved **only for dates before the holdout**.
+
+**Done**
+- **Restart:** the database started cleanly, and all 22 recorded counts matched.
+- **Lists:** 42 lists (March 2023 to August 2026), with 113 coins, are saved in
+  `research.past_watchlists`. **No month has both symbols of a coin.** The rule covers
+  MATIC/POL, RNDR/RENDER, TOMO/VIC, EOS/A, FTM/S and MKR/SKY. All 42 match a separate
+  rebuild, and stay the same without later data.
+- **Holdout:** the new tables reject holdout rows, even from the database owner
+  (migration 0007). The four coins that are only on holdout lists weren't
+  downloaded. The older daily table still has September and October 2026, but the
+  list builder ignores those dates and the research login can't read the table.
+- **Download:** 3,638 files (232.2 MB), 5,283,376 candles and 212,544 settlements.
+  All checksums match, with no errors or missing 15m bars.
+- **PUMP:** 864 early rows were left out. Its data starts at 2025-07-10 07:30, and
+  the database rejects anything from before 10 July.
+- **Funding:** all 40,838 settlements shared with the API match exactly. 15 coins have
+  the 24 June 2026 gap, and it isn't filled.
+
+**Unreliable archive candles.** The 14 January check led to a full comparison:
+- **What was compared:** 1,100,001 candles with our saved API data, and the other
+  3,642,710 with Binance's public API (in memory only), for the 98 coins Binance
+  still lists. **604 candles differ, at 27 times.** 15 inactive coins couldn't be
+  compared.
+- **Worst case:** on 28 October 2024, from 20:00 to 21:00, the archive has no volume
+  for all 44 coins. The 21:00 candle is also mostly missing. The API has normal trading.
+  On 10 November 2023, BTC is frozen for five candles. The archive isn't always the
+  one that's wrong, so this only shows that the sources disagree.
+- **Rule, set before any backtest:** candles that differ count as missing. They're
+  never replaced, and stay in the database. If at least 5 coins differ at the same
+  time, it's excluded for every coin. `config/excluded_candles.csv` has 19 times for
+  every coin and 8 single candles, 824 stored candles in total. Candles are left out
+  in `load_history_candles`.
+- **December 2023 list:** using API volume would swap DOT and SUI. The saved list was
+  kept, because it follows the approved rule. The report counts affected trades.
+
+### Step 9: code (30 November 2026)
+
+**Built**
+- **`research/dataset.py`:** prepares one coin at a time. The real data takes about 9
+  minutes to prepare, and peaks at 2.5 GB of memory.
+- **`research/walkforward.py`:** 12 folds, variant choices, and funding and OI filters.
+  No entries in the last 49 hours of a period: 24 for the longest trade, 24 in case
+  trading stops, and 1 to spare.
+- **`research/baselines.py` and `buyhold.py`:** random entries and buy-and-hold.
+- **`research/promotion.py`:** every development rule. The holdout is separate.
+- **`research/develop.py`, `dev_report.py` and `run.py`:** run and log every test,
+  then write `phase-2-development-report.md`. The command is `signalbot develop`.
+
+**Details the plan left open**, decided before seeing any returns:
+- All test folds run as one portfolio, so equity carries over. Each signal uses its
+  own fold's target (`target_r`).
+- Each filter chooses its own variants. Within each comparison group, every filter
+  uses the same coins, folds and starting signals. Groups with OI use only folds
+  with OI for all of their training.
+- Random entries get up to 6 tries to match the number of trades. The report shows
+  how many simulations still don't match.
+- A final variant must also qualify in the last 6 months before the holdout.
+- The always-included coins use our API data and the main choices, for test periods
+  from June 2025.
+
+**Checked**
+- Changing or removing test-period data doesn't change any training score or choice.
+- A full run on made-up data logs every test before it starts, with all of Setup A's
+  24 filtered variants.
+- **The backtester is about 2.4x faster,** with identical trades, skipped signals and
+  equity in four comparisons. Without this, random entries could take hours for
+  each strategy.
+
 ## Open issues
+
+- **Undetected candle faults:** faults in both sources, or only in the 15 coins that
+  couldn't be compared, could remain.
+- **The collector's own data:** Binance can change old candles. Recheck the saved API
+  candles before relying on them for live signals.
 
 - **14 January 2025:** the archive's daily volume is 0.6-1.9% lower than our 15m data
   for all 17 coins compared that day. The cause is unknown. It doesn't change any

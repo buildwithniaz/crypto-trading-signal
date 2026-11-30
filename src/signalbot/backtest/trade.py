@@ -1,5 +1,6 @@
 """One simulated trade, followed bar by bar from entry to exit."""
 
+from bisect import bisect_left
 from dataclasses import dataclass, field
 
 import numpy as np
@@ -190,9 +191,11 @@ def _funding(
         held_until, exact = closed.bar - 1, False
 
     events: list[tuple[int, float]] = []
-    for event in market.funding:
-        if not start <= event.row <= held_until:
-            continue
+    # Events are in time order, so only look at those while it was open.
+    first = bisect_left(market.funding, start, key=lambda event: event.row)
+    for event in market.funding[first:]:
+        if event.row > held_until:
+            break
         price = _price_at(market, event.row)
         amount = -entry.direction * event.rate * entry.quantity * price
         at_edge = event.row == start or (exact and event.row == held_until)
