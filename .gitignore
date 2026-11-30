@@ -33,6 +33,8 @@ logs/
 !tests/fixtures/**/*.csv
 # Backtest results depend on this list, so it must be tracked.
 !config/excluded_candles.csv
+# The development report links to this.
+!docs/phase-2-development-report-training-scores.csv
 
 # Claude Code personal settings
 .claude/settings.local.json
