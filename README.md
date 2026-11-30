@@ -281,8 +281,15 @@ uv run signalbot status
 
 The first backfill can take a while. It's safe to run again if it stops. Without
 `--days`, it downloads 2 years. The scanner needs about 100 days of 15m candles, and
-newer coins may not have enough. `status` ends with exit code 1 if anything is stale
-or can't be combined, so that doesn't always mean something is broken.
+newer coins may not have enough. In our Windows test, 110 days took about 7 minutes,
+but yours may take longer.
+
+- **`partial`** means some data couldn't be downloaded, for example because the
+  exchange was busy. Run the same backfill command again.
+- **`NOT COMBINABLE`** open interest is normal in a new database, because its archive
+  readings haven't been checked yet. Missing open interest doesn't stop the scanner.
+- `status` ends with exit code 1 if anything is stale or can't be combined. That
+  doesn't always mean something is broken.
 
 Keep the data up to date with the collector. Leave it running, and press Ctrl+C to
 stop it:
