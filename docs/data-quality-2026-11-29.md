@@ -219,6 +219,8 @@ whether the amounts are correct.
   after Docker moved to D:. Fingerprints also matched for older candles and
   funding, and for the original archive OI.
 - **Backup:** it's on the same drive as the database, and a restore hasn't been tested.
+  **Update, 30 November 2026:** a new backup passed a full test restore, but it's still
+  on the same drive. See [phase-2-progress.md](phase-2-progress.md).
 
 ## Before Phase 2
 

@@ -8,8 +8,9 @@ Read this first when resuming, then the approved plan in
 - **Ask before opening the holdout** (2026-09-01 to 2026-11-29). **It isn't
   approved.** The user approved the 15m and funding download only for dates
   before it. Don't add holdout data to the database.
-- Real backtests only through `signalbot develop`. It needs committed code, and
-  logs every run in `phase-2-trials.jsonl`. Commit that log after every run,
+- Real backtests only through `signalbot develop`, or `signalbot buy-and-hold` for
+  only the baselines. They need committed code, and
+  log every run in `phase-2-trials.jsonl`. Commit that log after every run,
   including failed ones. **Any change to the rule code or settings counts as
   new variants.**
 - After each step, run `uv run pytest` with the database running. Database tests
@@ -28,8 +29,8 @@ Read this first when resuming, then the approved plan in
 | 6. Metrics, trial log and report, including trades per week | Done (details below) |
 | 7. Setups B and C | Done (details below) |
 | 8. Past watchlists: daily data, **checkpoint**, then 15m data | Done (details below) |
-| 9. Walk-forward, baselines and development report | **Rerun done: no edge found. Waiting for the user's review.** The buy-and-hold results are invalid because of a new bug. Start at "Step 9: second run" |
-| 10. Review, then the holdout if approved | Not started |
+| 9. Walk-forward, baselines and development report | **Done: no edge found, and all five strategies were rejected.** Buy-and-hold was fixed and rerun. Start at "Round 1 finished" |
+| 10. Review, then the holdout if approved | **Reviewed. The holdout stays locked,** because no strategy qualified |
 
 ## Step notes
 
@@ -421,10 +422,7 @@ This was followed by the second run (see below). The holdout hasn't been opened.
 
 ### Step 9: second run (30 November 2026)
 
-**START HERE in a new session. STOP: the user needs to review this first.** The
-holdout isn't approved, and nothing from it has been used. **Don't fix the
-buy-and-hold bug or run anything else without asking.** The approved plan for this
-run is in `463a0f3`.
+The approved plan for this run is in `463a0f3`.
 
 **Done**
 - **Commits:** `d14018a` has the result hashes and the archived first report.
@@ -447,8 +445,8 @@ run is in `463a0f3`.
   `phase-2-development-report-training-scores.csv`.
 
 **Result: no edge found. All five strategies were rejected.**
-- The second run had 378 tests and no failures. There are now **176 rule variants**,
-  758 runs (including a replay of each run) and 230 logged variants.
+- The second run had 378 tests and no failures. Afterwards there were **176 rule
+  variants**, 758 runs (including a replay of each run) and 230 logged variants.
 
 | Strategy | Trades | Gross R | Net R |
 |---|---|---|---|
@@ -465,24 +463,78 @@ run is in `463a0f3`.
 - **Every check on the strategy results passed,** including an exact replay. No fill
   was above 5.6%. The report's last section has the details.
 
-**New bug, not fixed: buy-and-hold uses leverage**
-- `_Account.settle` pays funding from cash, even if cash goes below zero. Nothing is
-  sold to cover it. BTC's lowest cash is -$6,114, and its exposure reaches 1.35x. The
-  watchlist reaches 1.04x, but it's rebalanced every month. **Both baselines are
-  invalid, and the report says so.** Strategy results don't use this code.
-- **Why tests missed it:** they check that buying doesn't borrow, but not funding.
+**Another bug: buy-and-hold used leverage.** Funding could make cash negative, and
+nothing was sold to cover it. BTC reached 1.35x exposure. Tests checked that buying
+didn't borrow, but not funding. The bug is now fixed (see the next section).
 
-**The user needs to decide:**
-1. **How should buy-and-hold be fixed?** *Recommended: sell just enough to keep
-   exposure at 1x or less, with normal costs. Then rerun only buy-and-hold, log it
-   separately, and add it to the report.* This needs a new command. Running
-   `signalbot develop` would count all 88 variants again (264 in total), even though
-   strategy results can't change. The saved buy-and-hold hash will change, and that
-   must be explained. The backtest hashes must not change.
-2. **Should the five strategies stay rejected, with the holdout still locked?**
-   *Recommended: yes.* None passed the development tests, so there's nothing to test
-   on the holdout. Don't change rules to make one pass. A new idea needs its own plan,
-   and adds to the variant count.
+### Round 1 finished (30 November 2026)
+
+**START HERE in a new session. STOP: the user is planning round 2.** Don't start new
+strategies, change rules or run backtests before that plan is approved.
+
+**The user's decisions**
+- Fix buy-and-hold, then rerun and log only buy-and-hold. Don't rerun step 9.
+- **All five strategies stay rejected, and the holdout stays locked.** Nothing from
+  it has been used.
+
+**Buy-and-hold fix** (`8af8508`; all 1,204 tests passed and none were skipped)
+- If cash is negative after funding and any rebalance, `_Account.cover` sells just
+  enough at the next open to bring it back to zero, **after that sale's slippage and
+  fee**. It sells the largest holding first. Each sale is at least the $10 minimum
+  order, or the whole holding if that's smaller. If nothing is trading, it tries again
+  on the next candle.
+- It never shorts, so exposure can't be above 1x unless cash is negative. Each result
+  now includes its lowest cash and highest exposure.
+- **`signalbot buy-and-hold`** (`research/hold_run.py`) logs each baseline and writes
+  `phase-2-buy-and-hold-report.md`. It shares its data loading and logging with
+  `develop`. Baselines don't count as rule variants.
+- **Checked:** 10 new or updated tests failed before the fix. With the new sales
+  turned off, results still match the saved hash. The backtest hashes also match. One
+  older test expected the bug, so its expected value was corrected, with the
+  calculation shown.
+
+| Baseline | Return (was) | Max drawdown (was) | Highest exposure (was) |
+|---|---|---|---|
+| BTC | +142.5% (+140.1%) | 54.6% (61.7%) | 1.000x (1.352x) |
+| Each month's watchlist | -25.4% (-25.1%) | 82.4% (82.4%) | 1.000x (1.037x) |
+
+- Cash never goes below zero. A separate, simplified estimate gives BTC +142.3%. The
+  watchlist has no separate estimate.
+- Run 2's settings, data and watchlists were used again. The log now has **176 rule
+  variants**, 760 runs, 0 failures and 231 logged variants. The extra logged variant
+  is the buy-and-hold baseline, which is a test procedure.
+
+**Backup**
+- **File:** `D:\crypto-backups\crypto_signals_2026-11-30_120037Z.dump` (204,058,129
+  bytes), with its SHA-256 hash beside it. The two older backups are still there.
+- **Checked with a full restore:** it was restored into a temporary container with no
+  network access, using the same image. `pg_restore` had no errors. **All 18 tables
+  match the live database,** both in row counts and a hash of every row. The schema,
+  triggers, permissions, and time-series tables and chunk counts also match. The live
+  data didn't change during the backup. The temporary container and its data were
+  deleted.
+- **To restore:** use the `timescale/timescaledb:2.28.3-pg17` image and an **empty**
+  database. Roles and passwords aren't in the backup, so first create the owner,
+  `signalbot_research` and `signalbot_readonly` roles. Create the `timescaledb`
+  extension and run `SELECT timescaledb_pre_restore();`. Then run `pg_restore` as the
+  owner, followed by `SELECT timescaledb_post_restore();`. Finally, reset the
+  passwords with the two `scripts/create_*_user.py` scripts. The test used roles that
+  couldn't log in, so **it didn't test logins or the password scripts.**
+- **Limits:** the backup is on the same drive as the database, so it won't help if
+  that drive fails. It doesn't include `.env`, the code or the trial log. The code and
+  trial log are in Git, on the same drive. **Copy the backup and the Git repository
+  to another drive.**
+
+**For round 2**
+- **Costs are the main problem.** In training, they averaged about 0.16-0.20R per
+  trade, while average gross results were only -0.020R to +0.017R.
+- **Use `signalbot develop` carefully.** It runs all five strategies and all 88
+  variants again, and replaces this report. Its text and comparison are also about
+  these two runs, so they need to change first. Keep this report under another name.
+- **Random entries** often couldn't match the number of trades (797 of 1,000
+  simulations for B-1h). Decide whether to change this before seeing new results.
+- **This data has now been used for 176 variants.** Every new idea adds to that count,
+  so it's harder to tell a real edge from luck.
 
 ## Open issues
 

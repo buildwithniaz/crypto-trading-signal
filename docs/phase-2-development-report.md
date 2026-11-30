@@ -1,19 +1,18 @@
 # Phase 2 development report
 
-> **INVALID: don't use the buy-and-hold results in this report.**
-> This notice and "Checks after the run" at the end were added by hand. The rest
-> of the report is exactly what run 2 (commit `15ba070`) created.
+> **The "Buy and hold" table below is INVALID. Use the
+> [corrected baselines](phase-2-buy-and-hold-report.md) instead.**
+> These notices and "Checks after the run" at the end were added by hand. The
+> rest of the report is exactly what run 2 (commit `15ba070`) created.
 >
-> **The bug:** buy-and-hold says it doesn't use leverage, but it does. Funding
-> makes cash negative, and nothing is sold to cover it. BTC reaches 1.35x
-> exposure and is above 1x for 94.8% of candles. The watchlist reaches 1.04x.
-> **Both of those rows are invalid.** The bug was already there, but the first
-> run's `nan` hid it.
+> **The bug:** buy-and-hold was meant to avoid leverage, but funding made its
+> cash negative and nothing was sold to cover it. BTC reached 1.35x exposure.
+> The bug is fixed (commit `8af8508`), and **only buy-and-hold was run again**.
+> Now its cash never goes below zero, and its exposure never goes above 1x.
 >
-> **Strategy results and decisions don't use this code.** That includes random
-> entries, filter comparisons, promotion tests, and gross and net results. They
-> passed every check listed at the end. This is still not a fully valid report.
-> **The bug hasn't been fixed. The user needs to decide what to do.**
+> **Strategy results and decisions don't use this code.** They passed every
+> check at the end, and step 9 wasn't run again. The user confirmed that **all
+> five strategies stay rejected and the holdout stays locked.**
 
 > **Survivorship bias:** The main results use past watchlists, rebuilt each month using only earlier volume. They include coins that later faded or were delisted. Some bias can remain: contract types come from today's records (plus the user's decisions on five contracts), fees and rules are today's, and it covers only Binance USDT perpetuals. **The open interest groups cover only today's 21 coins, so they're still biased.** The always-included coins were chosen with hindsight, so they're reported separately.
 
@@ -85,6 +84,10 @@ Each simulation uses the same coins, folds, directions, regimes and number of tr
 | C-1h | - | - | - | - | - |
 
 ### Buy and hold
+
+> **INVALID, added by hand:** the first two rows used leverage. Use the
+> [corrected baselines](phase-2-buy-and-hold-report.md) instead. The strategy
+> rows are still valid.
 
 This uses the same period, fees, slippage and funding, without leverage. Costs and funding are in dollars, starting from $10,000. Strategies only risk 0.5% per trade, so **returns aren't directly comparable**. Compare drawdowns too. Each strategy's costs are in its own tables.
 
@@ -1291,5 +1294,30 @@ The archive and the API differ at these times, and it isn't always clear which i
 | BTC | -6,114 | 1.352x | 1.119x | 94.8% |
 | Each month's watchlist | -963 | 1.037x | 0.995x | 18.1% |
 
-These are from the same backtest, which gave the same returns as the report. The
-corrected returns aren't known, because the fix hasn't been made.
+These are the old, invalid results. The replay that measured them gave the same
+returns as the table in this report.
+
+**Corrected buy-and-hold results**
+
+The fix sells just enough to bring cash back to zero, including that sale's slippage
+and fee. Run 2's data, watchlists and settings were used again.
+
+| Baseline | Return: invalid → corrected | Max drawdown | Funding ($) | Highest exposure |
+|---|---|---|---|---|
+| BTC | +140.1% → **+142.5%** | 61.7% → **54.6%** | -6,155 → **-5,447** | 1.352x → **1.000x** |
+| Each month's watchlist | -25.1% → **-25.4%** | 82.4% → **82.4%** | -795 → **-816** | 1.037x → **1.000x** |
+
+- **These only replace the baselines.** They don't change any strategy result or
+  decision.
+- **Lowest cash:** it's never below zero for either baseline. BTC needed 530 sales to
+  cover funding, and the watchlist needed 224.
+- **Separate estimate:** one that doesn't use any buy-and-hold code gives BTC +142.3%.
+  It uses BTC's first and last prices, and reduces the position by each funding rate.
+  It's simplified, so it won't match exactly. The watchlist has no separate estimate.
+- **Nothing else changed:** with the new sales turned off, results on made-up data
+  still match the hash saved from the old code.
+- **An older test expected the bug,** so its expected funding was corrected. The test
+  shows the calculation.
+- **Log:** two runs were added, for 760 in total. There are still **176 rule
+  variants**. Logged variants went from 230 to 231, because baselines are logged as
+  one test procedure.
