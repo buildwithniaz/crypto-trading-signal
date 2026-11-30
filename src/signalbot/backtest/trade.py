@@ -70,6 +70,14 @@ class Trade:
     def gross_r(self) -> float:
         return self.gross / self.entry.risk
 
+    @property
+    def highest_slippage(self) -> float:
+        """The worse of its two fills, as a share of price. Only for checking results."""
+        return max(
+            abs(self.entry_fill / self.entry_price - 1),
+            abs(self.exit_fill / self.exit_price - 1),
+        )
+
     def open_value(self, market: CoinMarket, row: int) -> float:
         """Profit so far at a row before the result is settled, after costs so far."""
         price = market.last_close[row]

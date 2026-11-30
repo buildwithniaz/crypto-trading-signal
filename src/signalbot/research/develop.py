@@ -7,7 +7,7 @@ only change `details`.
 
 import logging
 from collections.abc import Callable, Mapping, Sequence
-from dataclasses import dataclass, field
+from dataclasses import asdict, dataclass, field
 from typing import Any
 
 import pandas as pd
@@ -179,6 +179,8 @@ class Study:
                     scores[name].append(score)
                     result[name] = {
                         "trades": score.trades, "expectancy_r": score.expectancy_r,
+                        # Diagnostics only. `choose` never uses these.
+                        **(asdict(score.breakdown) if score.breakdown else {}),
                     }  # fmt: skip
         choices = tuple(
             FoldChoice(fold, tuple(scores[fold.name]), choose(strategy, scores[fold.name]))
@@ -227,6 +229,10 @@ class Study:
                 "expectancy_r": metrics.expectancy_r,
                 "profit_factor": metrics.profit_factor,
                 "max_drawdown": metrics.max_drawdown,
+                # Only for checking the results.
+                "highest_slippage": max(
+                    (trade.highest_slippage for trade in outcome.result.trades), default=None
+                ),
             }
         return outcome
 
@@ -267,7 +273,11 @@ class Study:
                 self.data, strategy, trades, distances, targets, self.folds, self.config,
                 runs=self.random_runs,
             )  # fmt: skip
-            result |= {"threshold": found.threshold, "unmatched": found.unmatched}
+            result |= {
+                "threshold": found.threshold,
+                "unmatched": found.unmatched,
+                "highest_slippage": found.highest_slippage,
+            }
         return found
 
     # --- funding and OI ---------------------------------------------------------------

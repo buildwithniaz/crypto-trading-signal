@@ -29,6 +29,8 @@ class RandomResult:
     expectancies: tuple[float, ...]
     wanted_trades: int
     trade_counts: tuple[int, ...]
+    # The worst single fill in the final simulations, as a share of price.
+    highest_slippage: float = 0.0
 
     @property
     def threshold(self) -> float:
@@ -79,6 +81,7 @@ def random_entries(
     )
     distances = np.asarray(stop_distances, dtype=float)
     expectancies, counts = [], []
+    highest = 0.0
     for number in range(runs):
         random = np.random.default_rng([seed, number])
         # A random order. Each time is used at most once per simulation.
@@ -103,7 +106,8 @@ def random_entries(
         values = [trade.r for trade in result.trades]
         expectancies.append(sum(values) / len(values) if values else 0.0)
         counts.append(len(values))
-    return RandomResult(tuple(expectancies), sum(wanted.values()), tuple(counts))
+        highest = max([highest, *(trade.highest_slippage for trade in result.trades)])
+    return RandomResult(tuple(expectancies), sum(wanted.values()), tuple(counts), highest)
 
 
 def _pool(data: Dataset, strategy: Strategy, cell: Cell, fold: Fold) -> np.ndarray:

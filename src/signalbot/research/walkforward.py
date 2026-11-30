@@ -7,6 +7,7 @@ from enum import Enum
 import pandas as pd
 
 from signalbot.backtest.engine import BacktestResult, RunOptions, run_backtest
+from signalbot.backtest.trade import Trade
 from signalbot.config import BacktestConfig
 from signalbot.marketdata.oi import STATUS_CODES
 from signalbot.marketdata.scope import HOLDOUT_START
@@ -41,10 +42,22 @@ class Fold:
 
 
 @dataclass(frozen=True)
+class Breakdown:
+    """Average R per trade, before and after each cost. Never used to choose a variant."""
+
+    gross_r: float
+    slippage_r: float
+    fees_r: float
+    funding_r: float  # negative means paid
+    highest_slippage: float  # any single fill's, as a share of price
+
+
+@dataclass(frozen=True)
 class TrainScore:
     variant: str
     trades: int
     expectancy_r: float | None
+    breakdown: Breakdown | None = None  # None without trades
 
 
 @dataclass(frozen=True)
@@ -150,11 +163,27 @@ def train_score(
         raise RuntimeError(f"{len(late)} training trades finish after the training period")
     count = len(result.trades)
     average = sum(t.r for t in result.trades) / count if count else None
-    return TrainScore(variant.name, count, average)
+    return TrainScore(variant.name, count, average, _breakdown(result.trades))
+
+
+def _breakdown(trades: Sequence[Trade]) -> Breakdown | None:
+    if not trades:
+        return None
+    count = len(trades)
+    return Breakdown(
+        gross_r=sum(t.gross_r for t in trades) / count,
+        slippage_r=sum(t.slippage / t.entry.risk for t in trades) / count,
+        fees_r=sum(t.fees / t.entry.risk for t in trades) / count,
+        funding_r=sum(t.funding / t.entry.risk for t in trades) / count,
+        highest_slippage=max(t.highest_slippage for t in trades),
+    )
 
 
 def choose(strategy: Strategy, scores: Sequence[TrainScore]) -> Variant | None:
-    """The best result above 0 with enough trades. Ties go to the earlier variant."""
+    """The best result above 0 with enough trades. Ties go to the earlier variant.
+
+    This uses only the net result and number of trades, never the breakdown.
+    """
     best: tuple[float, Variant] | None = None
     for variant, score in zip(strategy.variants, scores, strict=True):
         if score.variant != variant.name:

@@ -34,10 +34,16 @@ class CoinMarket:
     last_close: np.ndarray  # the latest traded close, for valuing open positions
     tradable: np.ndarray  # the bar exists and has volume
     dollar_volume: np.ndarray
-    bar_range: np.ndarray  # the bar's true range / close
+    # The bar's true range / close. If the candle before it is missing, this
+    # uses the latest traded close from before the bar instead.
+    bar_range: np.ndarray
     # Known at each row, so safe to use in decisions:
     past_atr: np.ndarray  # 15m ATR / close
     past_volume: np.ndarray  # median dollar volume per bar over 24 hours
+    # The latest known past_atr and past_volume at each row. These are only for
+    # fills. A decision must still see that the current values are unknown.
+    fill_atr: np.ndarray
+    fill_volume: np.ndarray
     funding: tuple[FundingEvent, ...]
     # Rows from the settlement before each missing one to the settlement after,
     # and the larger absolute rate of those two.
@@ -57,7 +63,8 @@ def build_market(
     tradable = close.notna() & (bars["volume"] > 0)
     # Use the whole table, so the first rows also have 24 hours behind them.
     full = (table["high"] + table["low"] + table["close"]) / 3 * table["volume"]
-    past_volume = full.rolling(VOLUME_BARS, min_periods=MIN_VOLUME_BARS).median().reindex(times)
+    full_volume = full.rolling(VOLUME_BARS, min_periods=MIN_VOLUME_BARS).median()
+    full_atr = table["atr14"] / table["close"]
 
     return CoinMarket(
         symbol=symbol,
@@ -69,12 +76,39 @@ def build_market(
         last_close=close.where(tradable).ffill().to_numpy(float),
         tradable=tradable.to_numpy(bool),
         dollar_volume=dollar_volume.to_numpy(float),
-        bar_range=(bars["true_range"] / close).to_numpy(float),
+        bar_range=(_fill_range(table, full_atr).reindex(times) / close).to_numpy(float),
         past_atr=(bars["atr14"] / close).to_numpy(float),
-        past_volume=past_volume.to_numpy(float),
+        past_volume=full_volume.reindex(times).to_numpy(float),
+        fill_atr=_latest(full_atr, times),
+        fill_volume=_latest(full_volume, times),
         funding=_funding_events(funding, times),
         funding_gaps=_funding_gaps(funding, times),
     )
+
+
+def _latest(values: pd.Series, times: pd.DatetimeIndex) -> np.ndarray:
+    """The newest known value at each time, including from before the grid.
+
+    Only earlier values are used, never later ones.
+    """
+    return values.ffill().reindex(times, method="ffill").to_numpy(float)
+
+
+def _fill_range(table: pd.DataFrame, atr: pd.Series) -> pd.Series:
+    """The true range. If that's unknown, use the latest earlier traded close.
+
+    If there's no earlier close, it's only high - low. If ATR has never been
+    known before the bar, it stays unknown, so the fill keeps `MAX_SLIPPAGE`.
+    """
+    previous = table["close"].where(table["volume"] > 0).ffill().shift(1)
+    parts = [
+        table["high"] - table["low"],
+        (table["high"] - previous).abs(),
+        (table["low"] - previous).abs(),
+    ]
+    # Skips a part if there's no earlier close. A missing candle has no parts.
+    estimate = pd.concat(parts, axis=1).max(axis=1)
+    return table["true_range"].fillna(estimate.where(atr.ffill().shift(1).notna()))
 
 
 def _row(times: pd.DatetimeIndex, moment: pd.Timestamp) -> int:

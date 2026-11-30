@@ -23,6 +23,11 @@ class HoldResult:
     costs: float  # fees and slippage
     funding: float  # negative means paid
 
+    def __post_init__(self) -> None:
+        values = [*self.equity, self.costs, self.funding]
+        if not np.isfinite(values).all():
+            raise ValueError("buy-and-hold equity, costs and funding must be finite numbers")
+
     @property
     def total_return(self) -> float:
         return float(self.equity.iloc[-1] / self.equity.iloc[0] - 1)
@@ -49,7 +54,10 @@ class _Account:
         return self.cash + sum(q * self.price(name, row) for name, q in self.held.items())
 
     def settle(self, name: str, rate: float, row: int) -> None:
-        amount = -rate * self.held.get(name, 0.0) * self.price(name, row)
+        if name not in self.held:
+            # It might not have a price yet, and zero coins x a missing price is NaN.
+            return
+        amount = -rate * self.held[name] * self.price(name, row)
         self.cash += amount
         self.funding += amount
 

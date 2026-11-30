@@ -11,6 +11,8 @@ from lookahead import make_market
 from test_backtest import COSTLY, FREE
 from test_walkforward import DAY, GRID, START, A, make_data, table
 
+from signalbot.backtest.market import build_market
+from signalbot.marketdata.funding import FundingHistory
 from signalbot.marketdata.history import load_excluded_candles
 from signalbot.marketdata.oi import STATUS_CODES
 from signalbot.research import develop, run
@@ -18,6 +20,8 @@ from signalbot.research.buyhold import buy_and_hold
 from signalbot.research.dataset import Dataset, build_dataset
 from signalbot.research.dev_report import (
     ExtraResult,
+    diagnostic,
+    fill_checks,
     rule_variants,
     sections,
     strategy_results,
@@ -111,6 +115,89 @@ def test_every_run_is_logged_before_it_starts(
     assert all(json.loads(line) for line in text.splitlines())
 
 
+def test_training_breakdowns_are_logged_without_extra_runs(study: Study) -> None:
+    result = study.run(A)
+    entries = study.trials.entries()
+    started = {
+        e["run"]: e for e in entries
+        if e["event"] == "started" and e["details"]["purpose"].endswith(": training")
+    }  # fmt: skip
+    logged = [e["result"] for e in entries if e["event"] == "finished" and e["run"] in started]
+    # Six variants: once for the main choices, and once per filter in each group.
+    assert len(logged) == 6 * (1 + 2 + 2 + 4 + 4)
+    for windows in logged:
+        for values in windows.values():
+            if values["trades"]:
+                net = (
+                    values["gross_r"] - values["slippage_r"] - values["fees_r"]
+                    + values["funding_r"]
+                )  # fmt: skip
+                assert net == pytest.approx(values["expectancy_r"], abs=1e-12)
+                assert "highest_slippage" in values
+    score = result.choices[0].scores[0]
+    assert score.breakdown is not None
+    assert logged[0]["1: first"]["gross_r"] == score.breakdown.gross_r
+    tests = [
+        e["result"] for e in entries
+        if e["event"] == "finished" and "profit_factor" in e["result"]
+    ]  # fmt: skip
+    assert all("highest_slippage" in found for found in tests)
+
+
+def test_diagnostic_shows_training_even_without_test_trades(
+    study: Study, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    study.config = COSTLY
+    monkeypatch.setattr(develop, "choose", lambda *_: None)
+    result = study.run(A)
+    lines = diagnostic([result])
+    assert "| A-1h | 0 (no test trades) | - | - | - | - | - | - |" in lines
+    rows = [line for line in lines if line.startswith("| A-1h | ema20-1.5R |")]
+    assert len(rows) == 2
+    # Two folds and the final window. All have trades.
+    assert "| 3 of 3 |" in rows[0]
+    scores = [choice.scores[0] for choice in result.choices] + [result.final_scores[0]]
+    gross = [score.breakdown.gross_r for score in scores if score.breakdown]
+    net = [score.expectancy_r for score in scores if score.expectancy_r is not None]
+    assert f"| {np.mean(gross):+.3f}R |" in rows[0]
+    assert rows[0].endswith(f"| {np.mean(net):+.3f}R |")
+    assert f"| {min(gross):+.3f} to {max(gross):+.3f} |" in rows[1]
+    assert rows[1].endswith(f"| {sum(value > 0 for value in net)} of 3 |")
+    text = "\n".join(lines)
+    assert "**Check:** **Pass**" in text
+    assert "training results, not evidence of an edge" in text
+    assert "isn't a separate backtest without costs" in text
+
+
+def test_diagnostic_check_fails_if_one_result_does_not_add_up(study: Study) -> None:
+    result = study.run(A)
+    assert "**Check:** **Pass**" in "\n".join(diagnostic([result]))
+    first, *others = result.choices
+    score = first.scores[0]
+    assert score.breakdown is not None
+    wrong = replace(
+        score, breakdown=replace(score.breakdown, fees_r=score.breakdown.fees_r + 1e-6)
+    )
+    result.choices = (replace(first, scores=(wrong, *first.scores[1:])), *others)
+    assert "**Check:** **FAIL**" in "\n".join(diagnostic([result]))
+    main = result.main
+    result.choices = (first, *others)
+    result.main = replace(main, metrics=replace(main.metrics, funding_r=0.5))
+    assert "**Check:** **FAIL**" in "\n".join(diagnostic([result]))
+
+
+def test_fill_checks_show_a_single_terrible_fill(study: Study) -> None:
+    result = study.run(A)
+    assert "49.00%" not in "\n".join(fill_checks([result]))
+    main = result.main
+    trades = list(main.result.trades)
+    trades[-1] = replace(trades[-1], exit_fill=trades[-1].exit_price * 0.51)
+    result.main = replace(main, result=replace(main.result, trades=tuple(trades)))
+    lines = fill_checks([result])
+    assert any(line.startswith("| A-1h | Normal | 49.00% |") for line in lines)
+    assert sum(line.endswith("| 49.00% |") for line in lines) == 1
+
+
 def test_all_planned_variants_would_make_88() -> None:
     assert 4 * sum(len(strategy.variants) for strategy in STRATEGIES.values()) == 88
 
@@ -187,7 +274,15 @@ def test_full_report(
     start, end = FOLDS[0].test.start, FOLDS[-1].test.end
     # Start on the first day of a month, which buy-and-hold needs.
     month = pd.Timestamp("2024-02-01", tz="UTC")
-    holds = {"BTC": buy_and_hold(data.markets, {month.date(): ["A"]}, FREE, month, end)}
+    # A coin with funding from before it starts trading. This used to give NaN.
+    late = table(4)
+    late.iloc[:-200] = np.nan
+    rates = FundingHistory(pd.Series([0.001], index=pd.DatetimeIndex([month + DAY])))
+    markets = data.markets | {"LATE": build_market("LATE", late, rates, GRID)}
+    holds = {
+        "BTC": buy_and_hold(markets, {month.date(): ["A"]}, FREE, month, end),
+        "Watchlist": buy_and_hold(markets, {month.date(): ["A", "LATE"]}, FREE, month, end),
+    }
     path = tmp_path / "report.md"
     write_report(
         Report(
@@ -196,8 +291,12 @@ def test_full_report(
             sources=[DataSource("Candles", "made up", start, end)],
             survivorship="Made up.", trials=study.trials.counts(),
             strategies=strategy_results([result], data.markets, study.config),
-            summary=summary([result], holds, rule_variants(study.trials)),
-            sections=sections([result], [ExtraResult("A-1h", result.main.metrics)]),
+            summary=[
+                *run._two_runs(),
+                *summary([result], holds, rule_variants(study.trials)),
+                *diagnostic([result]),
+            ],
+            sections=fill_checks([result]) + sections([result], [ExtraResult("A-1h", result.main.metrics)]),
         ),
         path,
     )  # fmt: skip
@@ -208,13 +307,17 @@ def test_full_report(
         "## Signal frequency", "### Walk-forward fold", "## Cost and portfolio tests",
         "## Chosen variants", "## Do funding and OI filters help?",
         "## Always-included coins (chosen with hindsight)",
+        "## This is the second run", "## Do costs remove a raw edge?", "## Fill checks",
     ):  # fmt: skip
         assert heading in text, heading
     assert text.index("## Result") < text.index("## Data sources")
     assert "**24 rule variants**" in text
     assert "OI survivorship bias" in text
     assert "The holdout hasn't been opened" in text
-    assert "nan" not in text.lower().replace("finance", "")
+    # The explanation of the old bug is the only place that can say "nan".
+    assert text.count("`nan`") == 1
+    assert "nan" not in text.lower().replace("finance", "").replace("`nan`", "")
+    assert "| Strategy | Strategy expectancy |" in text
     # Every table row has the same number of cells as its header.
     width = None
     for line in text.splitlines():

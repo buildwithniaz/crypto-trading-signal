@@ -6,7 +6,7 @@ from datetime import date
 import numpy as np
 import pandas as pd
 import pytest
-from test_backtest import FREE
+from test_backtest import COSTLY, FREE
 
 from signalbot.backtest.market import build_market
 from signalbot.marketdata.funding import empty_funding
@@ -18,6 +18,7 @@ from signalbot.research.metrics import Period
 from signalbot.research.walkforward import (
     MARGIN,
     MIN_TRAIN_TRADES,
+    Breakdown,
     Filter,
     Fold,
     FoldChoice,
@@ -167,6 +168,37 @@ def test_best_result_wins_and_ties_go_to_the_earlier_variant() -> None:
     assert choose(A, best) == A.variants[1]
     with pytest.raises(ValueError, match="order"):
         choose(A, list(reversed(best)))
+
+
+def test_diagnostic_values_never_change_a_choice() -> None:
+    original = scores((99, 0.1), (99, 0.3), (99, 0.2), (99, 0.3), (99, 0.0), (99, -0.1))
+    none = scores(*[(99, -0.1)] * 6)
+    for base, expected in ((original, A.variants[1]), (none, None)):
+        for favourite in range(len(base)):
+            for value in (-99.0, 0.0, 99.0, float("nan")):
+                # Make one variant look great, or terrible, in every other way.
+                changed = [
+                    replace(score, breakdown=Breakdown(*[value if n == favourite else 0.1] * 5))
+                    for n, score in enumerate(base)
+                ]
+                assert choose(A, changed) == expected
+
+
+def test_training_breakdown_adds_up_and_comes_from_the_same_trades(data: Dataset) -> None:
+    costs = COSTLY.model_copy(
+        update={"slippage_base": 0.001, "slippage_atr_share": 0.0, "slippage_impact": 0.0}
+    )
+    score = train_score(data, A, A.variants[0], TRAIN, costs)
+    found = score.breakdown
+    assert found is not None and score.expectancy_r is not None
+    assert found.gross_r > score.expectancy_r
+    assert found.slippage_r > found.fees_r > 0
+    net = found.gross_r - found.slippage_r - found.fees_r + found.funding_r
+    assert net == pytest.approx(score.expectancy_r, abs=1e-12)
+    assert found.highest_slippage == pytest.approx(0.001)
+    # Without trades, there's nothing to average. It isn't zero.
+    empty = train_score(data, A, A.variants[0], TRAIN, costs, lambda _, table: table.iloc[:0])
+    assert (empty.trades, empty.expectancy_r, empty.breakdown) == (0, None, None)
 
 
 def all_scores(data: Dataset) -> list[TrainScore]:

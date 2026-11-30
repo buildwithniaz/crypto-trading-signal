@@ -23,9 +23,18 @@ from signalbot.marketdata.history import (
 from signalbot.marketdata.oi import OpenInterestReader
 from signalbot.marketdata.scope import development_scope
 from signalbot.research.buyhold import HoldResult, buy_and_hold
+from signalbot.research.compare_runs import (
+    FIRST_COMMIT,
+    FIRST_REPORT,
+    RunComparison,
+    load_run,
+    positive_folds,
+)
 from signalbot.research.dataset import Dataset, build_dataset
 from signalbot.research.dev_report import (
     ExtraResult,
+    diagnostic,
+    fill_checks,
     rule_variants,
     sections,
     strategy_results,
@@ -50,6 +59,7 @@ from signalbot.version import CodeVersion
 log = logging.getLogger(__name__)
 
 REPORT = PROJECT_ROOT / "docs" / "phase-2-development-report.md"
+TRAINING_SCORES = REPORT.with_name(f"{REPORT.stem}-training-scores.csv")
 BTC = "BTCUSDT"
 ALWAYS_INCLUDED = ("TAO/USDT:USDT", "SOL/USDT:USDT", "LINK/USDT:USDT", "SUI/USDT:USDT")
 API_BTC = "BTC/USDT:USDT"
@@ -74,6 +84,12 @@ def develop(engine, config: AppConfig, code: CodeVersion) -> Path:  # noqa: ANN0
     """Uses only the research login, and only data from before the holdout."""
     if code.uncommitted_changes:
         raise UncommittedCode("commit the code before running real backtests")
+    trials = TrialLog(TRIAL_LOG)
+    # The report needs these at the end, so check them before the long run.
+    first_report = (REPORT.parent / FIRST_REPORT).read_text(encoding="utf-8")
+    positive_folds(first_report)
+    load_run(trials.entries(), FIRST_COMMIT)
+
     exchange = config.exchange.primary
     scope = development_scope()
     lists = load_past_watchlists(engine, scope)
@@ -118,7 +134,6 @@ def develop(engine, config: AppConfig, code: CodeVersion) -> Path:  # noqa: ANN0
     )  # fmt: skip
     del candles
 
-    trials = TrialLog(TRIAL_LOG)
     info = RunInfo(
         rules=code.rules,
         settings=settings_fingerprint(config.backtest, config.regime),
@@ -138,6 +153,15 @@ def develop(engine, config: AppConfig, code: CodeVersion) -> Path:  # noqa: ANN0
     extra, api_source, api_hash = _always_included(
         engine, config, studies, trials, info
     )
+    entries = trials.entries()
+    comparison = RunComparison(
+        load_run(entries, FIRST_COMMIT),
+        load_run(entries, code.commit),
+        strategies,
+        study.folds,
+        {time for times in bad_candles.values() for time in times},
+        first_report,
+    )
     report = Report(
         title="Phase 2 development report",
         purpose="Walk-forward tests before the holdout. Development results only.",
@@ -151,9 +175,15 @@ def develop(engine, config: AppConfig, code: CodeVersion) -> Path:  # noqa: ANN0
         trials=trials.counts(),
         strategies=strategy_results(studies, data.markets, config.backtest),
         warnings=_warnings(data, studies, bad_candles),
-        summary=summary(studies, holds, rule_variants(trials)),
+        summary=[
+            *_two_runs(),
+            *summary(studies, holds, rule_variants(trials)),
+            *diagnostic(studies),
+        ],
         sections=[
             *sections(studies, extra),
+            *fill_checks(studies),
+            *comparison.sections({s.strategy.name: s.checks for s in studies}),
             *_list_check(studies),
             *_excluded(bad_candles),
             "## Other fingerprints",
@@ -165,7 +195,38 @@ def develop(engine, config: AppConfig, code: CodeVersion) -> Path:  # noqa: ANN0
         ],
     )
     write_report(report, REPORT)
+    TRAINING_SCORES.write_text(comparison.training_csv(), encoding="utf-8", newline="\n")
     return REPORT
+
+
+def _two_runs() -> list[str]:
+    return [
+        "## This is the second run",
+        "",
+        f"**The first run was invalid** (commit `{FIRST_COMMIT}`). "
+        f"[Its report]({FIRST_REPORT}) is kept, with a notice. It had two bugs:",
+        "",
+        "1. **Slippage after missing candles:** on the first candle after a missing one, "
+        "conditions just before the fill were unknown. The code then used its 50% safety limit "
+        "as if it were real slippage. One B-1h trade lost 15.8R, including 14.6R from slippage. "
+        "Training, variant choices and random entries could also be affected.",
+        "2. **Buy-and-hold:** funding for coins it didn't hold could turn the whole result "
+        "into `nan`. No strategy backtest uses that code.",
+        "",
+        "**The fixes:** for fills only, unknown conditions now use their latest known values "
+        "from before the fill. If the fill candle's range is unknown, it's measured from the "
+        "last traded close before that candle. If no ATR has ever been known, the range isn't "
+        "estimated, so a fill that had the 50% limit for that reason still does. **Entry decisions "
+        "haven't changed:** unknown conditions still stop an entry. Buy-and-hold now ignores "
+        "funding for coins it doesn't hold, and refuses any result that isn't a finite number. "
+        "It also uses the same slippage fix.",
+        "",
+        "**These fixes were made after seeing the first run's results, and the slippage fix "
+        "could improve them.** So all 88 rule variants were counted again, for 176 in total. "
+        "No setups, filters, settings or promotion rules changed. "
+        '"Comparing the two runs", near the end, shows both runs\' results.',
+        "",
+    ]
 
 
 def _source(name: str, candles: Mapping[str, pd.DataFrame]) -> DataSource:
@@ -232,7 +293,14 @@ def _always_included(
             signals = chosen_signals(data, study.strategy, choices)
             outcome = run_test(data, study.strategy, signals, folds, config.backtest)
             metrics = calculate(outcome.trades, outcome.equity, period)
-            result |= {"trades": metrics.trades, "expectancy_r": metrics.expectancy_r}
+            result |= {
+                "trades": metrics.trades,
+                "expectancy_r": metrics.expectancy_r,
+                # Only for checking the results.
+                "highest_slippage": max(
+                    (trade.highest_slippage for trade in outcome.trades), default=None
+                ),
+            }
         found.append(ExtraResult(study.strategy.name, metrics))
     source = DataSource(
         "Candles and funding for always-included coins",

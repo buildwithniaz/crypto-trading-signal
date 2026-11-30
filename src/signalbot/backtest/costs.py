@@ -30,10 +30,18 @@ def expected_slippage(
 def fill_slippage(
     config: BacktestConfig, market: CoinMarket, bar: int, order_value: float
 ) -> float:
-    """For simulated fills: the worse of earlier conditions and the fill bar's own."""
+    """For simulated fills: the worse of earlier conditions and the fill bar's own.
+
+    If conditions just before the fill are unknown, for example after a missing
+    candle, this uses their latest known values. Conditions that have never been
+    known still give `MAX_SLIPPAGE`.
+    """
+    if bar < 1:
+        # Row -1 would be the last row, which is in the future.
+        raise ValueError("a fill needs an earlier row")
     earlier = bar - 1
-    atr = _worse(max, float(market.past_atr[earlier]), float(market.bar_range[bar]))
-    volume = _worse(min, float(market.past_volume[earlier]), float(market.dollar_volume[bar]))
+    atr = _worse(max, float(market.fill_atr[earlier]), float(market.bar_range[bar]))
+    volume = _worse(min, float(market.fill_volume[earlier]), float(market.dollar_volume[bar]))
     base = slippage(config, atr, volume, order_value)
     return min(base * config.slippage_multiplier, MAX_SLIPPAGE)
 

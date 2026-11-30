@@ -26,7 +26,7 @@ from signalbot.marketdata.funding import FundingHistory, empty_funding
 from signalbot.regime.classifier import Regime
 from signalbot.research import baselines
 from signalbot.research.baselines import RandomResult, random_entries
-from signalbot.research.buyhold import buy_and_hold
+from signalbot.research.buyhold import HoldResult, buy_and_hold
 from signalbot.research.dataset import Dataset
 from signalbot.research.metrics import Metrics
 from signalbot.research.promotion import development_checks
@@ -240,6 +240,38 @@ def test_stopped_coins_cannot_be_bought_and_are_sold_at_the_last_price() -> None
     )
     # Selling A costs 3% instead of 1%.
     assert normal.total_return - sold.total_return == pytest.approx(0.02, rel=0.05)
+
+
+def test_coin_that_starts_late_with_earlier_funding_does_not_break_the_result() -> None:
+    """Zero coins x a missing price used to make the whole result NaN."""
+    late = flat()
+    february = GRID.get_loc(pd.Timestamp(SECOND, tz="UTC"))
+    late.iloc[: february + 20] = np.nan
+    rates = {200: 0.01, 2000: 0.01, february + 100: 0.002}
+    markets = {"A": market("A", flat()), "B": market("B", late, rates)}
+    # B is never held, so its funding never counts.
+    result = hold(markets, {FIRST: ["A"]})
+    assert (result.funding, result.costs) == (0, 0)
+    assert np.isfinite(result.equity).all()
+    # B is listed, but it can't be bought because it isn't trading yet.
+    result = hold(markets, {FIRST: ["A"], SECOND: ["B"]})
+    assert (result.funding, result.equity.iloc[-1]) == (0, pytest.approx(10_000))
+    # If it starts before February, it's bought and its later funding is paid.
+    late = flat()
+    late.iloc[: february - 100] = np.nan
+    markets["B"] = market("B", late, rates)
+    result = hold(markets, {FIRST: ["A"], SECOND: ["B"]})
+    assert result.funding == pytest.approx(-0.002 * 9_950, rel=0.01)
+
+
+@pytest.mark.parametrize("bad", [float("nan"), float("inf")])
+@pytest.mark.parametrize("field", ["equity", "costs", "funding"])
+def test_buy_and_hold_refuses_values_that_are_not_finite(field: str, bad: float) -> None:
+    values = {"equity": pd.Series([1.0, 2.0]), "costs": 0.0, "funding": 0.0}
+    assert HoldResult(**values).total_return == 1
+    values[field] = pd.Series([1.0, bad]) if field == "equity" else bad
+    with pytest.raises(ValueError, match="finite"):
+        HoldResult(**values)
 
 
 def test_it_never_borrows_even_with_high_costs() -> None:
