@@ -266,8 +266,9 @@ uv run alembic upgrade head
 uv run python scripts/create_research_user.py
 ```
 
-> **Already use port 5432?** Change `POSTGRES_PORT` in `.env` before you start the
-> database. **Only run one copy of this project at a time.** Every copy uses the same
+> **Already use port 5432?** Before you start the database, change **both**
+> `POSTGRES_PORT` and `RESEARCH_DB_PORT` in `.env` to the same new port. The
+> research login uses its own settings. **Only run one copy of this project at a time.** Every copy uses the same
 > Docker project name, so they'd share one database.
 
 Choose the watchlist, then download some recent data:
