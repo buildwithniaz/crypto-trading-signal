@@ -568,6 +568,11 @@ didn't borrow, but not funding. The bug is now fixed (see the next section).
 [phase-2-round-2-plan.md](phase-2-round-2-plan.md).** Don't change its rules. Publishing
 is paused, so don't push.
 
+**ON HOLD (1 December 2026): the calibration reached its stop limit** (results below).
+**Don't change code, rerun the calibration or run anything on real data.** Next, the user
+reviews the [draft plan for grouped matching](phase-2-round-2-grouped-matching-draft.md).
+**It's not approved.**
+
 **Decisions (30 November 2026):** 1-5 are approved as recommended, and **6 was changed**.
 A strategy that passes every development test but can't be confirmed by the holdout may
 use paper trading as its confirmation test on new data. **Before it starts, the user must
@@ -578,11 +583,14 @@ passes.**
 |---|---|
 | Plan committed by itself | Done (`285d99d`), before any code |
 | 1. Holdout wording, new features and look-ahead tests | Done (`fe996e2`) |
-| 2. H1 and H3 signals, exits, walk-forward and random matching | Done |
-| 3. H2 scores and portfolio | Done |
-| 4. Calibration, pass rules, log, report and full made-up run | Next. **Calibration comes first** |
-| 5. Review, full tests and final code | - |
-| 6. One real run, then **STOP for the user's review** | - |
+| 2. H1 and H3 signals, exits, walk-forward and random matching | Done (`2d231c9`) |
+| 3. H2 scores and portfolio | Done (`6defc17`) |
+| 4a. Calibration script, with its stop rule set before running it | Done (`11a86b5`) |
+| 4b. Pass rules, log, command, report and full made-up run | Done (`4af9dcc`, `0057c8c`) |
+| 4c. Calibration | **Finished: STOP.** H3 clustered reached its limit |
+| 4d. Grouped random comparison | **Draft plan waiting for the user's review.** Not built |
+| 5. Review, full tests and final code | On hold. The main code was reviewed, but **the full tests haven't been rerun** since the code changed |
+| 6. One real run, then **STOP for the user's review** | **On hold. Not run.** The trial count is still 176 |
 
 **Built**
 - **Starting tests:** 1,204 passed and none were skipped (3 opt-in live tests not run).
@@ -600,6 +608,43 @@ passes.**
 - **`backtest/rotation.py`:** H2's portfolio engine. It checks that every coin's result
   adds up to the total, and refuses results that aren't finite.
 - **`research/rotation_study.py`:** H2's decisions, walk-forward and random portfolios.
+- **`research/round2_rules.py`, `round2.py`, `round2_report.py` and `round2_run.py`:**
+  pass rules, logged runs, the report and the `develop-round-2` command. Before it
+  starts, the command checks the plan, code and log. Baselines must match round 1
+  exactly before any strategy runs.
+
+**Calibration results (1 December 2026)**
+
+These are from `scripts/calibrate_round2.py` with code from `0057c8c`, using **only
+made-up prices without an edge**. Each case has 400 markets, and all of them could be
+tested. It took about 8.5 hours. The full output is in `logs/calibration-round2.txt`
+(not in Git).
+
+| Case | Random (1%) | Bootstrap (5%) | Both (1%) | Minutes | Result |
+|---|---|---|---|---|---|
+| H1 separate | 7 | 22 | 7 | 94.0 | OK |
+| H1 clustered | 8 (only shown) | 17 | 8 | 102.4 | OK, 1 below the limit for both |
+| H3 separate | 2 | 15 | 2 | 71.7 | OK |
+| **H3 clustered** | 10 (only shown) | 15 | **9** | 84.8 | **STOP** (p = 0.0208) |
+| H2a | 3 | 8 | 0 | 68.5 | OK |
+| H2b | 3 | 4 | 2 | 91.2 | OK |
+
+- **Columns:** the number of markets that passed each test, with the intended rate in
+  brackets. "Both" means passing both tests. For H2, "Random" means passing after all
+  costs **and** before fees and slippage, so it can pass less than 1% of the time.
+- **Stop limits:** 9 passes for a 1% rate and 28 for a 5% rate. These come from the stop
+  rule set before the run. Its final line was "STOP: a rate is too high, so ask the user."
+- **Combined clustered results:** for H1 and H3, 17 of 800 markets passed both tests, when
+  about 8 were expected (p = 0.0035). This was only combined after seeing the results.
+- **Likely cause, not proven:** each trade's random time is picked separately, so trades
+  that happen together aren't kept together. The bootstrap stopped only 1 of the 18
+  clustered markets that passed the random test.
+- **User's decision:** don't loosen any limits or rerun with new random seeds. Write a
+  draft plan to keep clustered trades together, with the same pass limits and new
+  calibration checks fixed before any rerun. **No code changes and nothing on real data.**
+- **Watchlist check:** all 42 saved development lists (March 2023 to August 2026) have
+  exactly 20 different coins. This only counted coins. It didn't load any prices, signals
+  or holdout months.
 
 **Details the plan left open for H2**, decided before seeing any returns:
 - Order sizes use the decision row's close. Fills use the next open.
