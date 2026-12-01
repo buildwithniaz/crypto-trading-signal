@@ -568,10 +568,10 @@ didn't borrow, but not funding. The bug is now fixed (see the next section).
 [phase-2-round-2-plan.md](phase-2-round-2-plan.md).** Don't change its rules. Publishing
 is paused, so don't push.
 
-**Only H2a and H2b may run for now (1 December 2026).** The user approved **one**
-real-data run, under the [H2-only note](phase-2-round-2-h2-run-note.md). **Check the trial
-log first. If it has any round 2 runs, even failed ones, don't run the command again.**
-After the run, STOP for the user's review.
+**STOPPED for the user's review (1 December 2026).** H2a and H2b had their **one**
+approved real-data run, under the [H2-only note](phase-2-round-2-h2-run-note.md). **Both
+were rejected** (see the [report](phase-2-round-2-report.md) and the results below).
+**Don't run them again or change their rules or limits because of these results.**
 
 **H1 and H3 are on hold.** The calibration reached H3's stop limit, and H1 uses the same
 random test. The four decisions in the
@@ -597,7 +597,7 @@ passes.**
 | 4d. Grouped random comparison (H1 and H3) | **Decisions approved** (`8800b9f`). Not built: it waits until after the H2 review |
 | 4e. H2-only note and code | Done. The note was committed by itself first (`dde7cd9`) |
 | 5. Review, full tests and final code (H2 only) | Done: **1,380 passed and none were skipped** (3 opt-in live tests not run). Everything the calibration loads matches `0057c8c` |
-| 6. One real run of H2a and H2b, then **STOP for the user's review** | **Next.** The trial count should go from 176 to 184 |
+| 6. One real run of H2a and H2b, then **STOP for the user's review** | **Done (`d7d5fbf`): both rejected.** Waiting for review. The trial count went from 176 to 184 |
 
 **Built**
 - **Starting tests:** 1,204 passed and none were skipped (3 opt-in live tests not run).
@@ -652,6 +652,48 @@ tested. It took about 8.5 hours. The full output is in `logs/calibration-round2.
 - **Watchlist check:** all 42 saved development lists (March 2023 to August 2026) have
   exactly 20 different coins. This only counted coins. It didn't load any prices, signals
   or holdout months.
+
+**H2 real-data results (1 December 2026)**
+
+These are development results for September 2023 to August 2026, after all costs. They
+come from commit `ea7074e`, which has the final code from `a82e861` plus progress notes.
+
+| | H2a | H2b | BTC buy and hold |
+|---|---|---|---|
+| **Decision** | **Rejected:** failed 12 of 14 rules | **Rejected:** failed 2 of 14 rules | - |
+| Total return | -74.8% | +138.6% | +142.5% |
+| Sharpe ratio | -0.55 | 1.10 | 0.86 |
+| Max drawdown | 90.7% | **44.3% (limit 30%)** | 54.6% |
+| Positive test periods (at least 7 of 12) | 2 | **6** | - |
+| Random coins, p (at most 0.01) | 0.3726 | 0.0100 (10/1,001) | - |
+| Yearly gross, slippage, fees, funding, net | -26.6, 3.6, 1.7, +1.5, -30.5% | +31.3, 4.8, 2.3, +9.4, +33.5% | - |
+| Rebalances and orders per week | 0.79 and 2.56 | 0.88 and 5.78 | - |
+
+- **H2b isn't close enough to count as a pass.** It just met both random tests' limits:
+  p was 10/1,001, so one more random portfolio at least as good would have failed either
+  one. These dates aren't fresh, and 184 rule variants have now been tried.
+- **Most of H2b's profit came late:** the last two test periods made +46.8% and +49.9%.
+  Multiplying the separate returns, the first 10 gave only +8.4%, and the first 8 (to
+  August 2025) lost 11.2%. It also lost 18.8% in 2024. LAB, FARTCOIN and 1000PEPE made
+  86.6 of the 100.7 percentage points of added profit (before compounding). **These
+  splits were chosen after seeing the results.** They don't replace the pass rules.
+- **Risk:** the highest exposure was 1.41x. The shorts have no stops, liquidations aren't
+  modelled, and slippage isn't calibrated. Funding received was about 9.4% a year.
+- **Chart jumps:** the charts jump around New Year 2024 and in June 2026. The stored TRB
+  and LAB candles have large moves then, across many high-volume 15m candles. They don't
+  look like single bad candles, but they haven't been checked against another source.
+  **How much each coin affected the jumps wasn't measured.** The 2024 peak is the starting
+  point for H2b's 44.3% drawdown. No drawdown was recalculated without it, and the rule
+  doesn't allow leaving it out. This check only read development candles.
+- **Checks:** 22 runs (2 baselines and 10 for each strategy), and none failed. Both
+  baselines match round 1 exactly. Every new log entry has the right code, plan and note,
+  and the log's hashes are valid. The main results in the report match the log. H1 and H3
+  weren't run, and the holdout wasn't used.
+- **Trial log line endings:** the first 1,520 lines of the local copy had Windows line
+  endings (CRLF), from before the rule that keeps Git's copy on LF. Only those line
+  endings were changed. Every entry stayed the same, and **Git shows 44 new lines and no
+  changed lines**. The original file is saved, unchanged, as
+  `logs/phase-2-trials-after-h2-run-original-bytes.jsonl` (not in Git).
 
 **Details the plan left open for H2**, decided before seeing any returns:
 - Order sizes use the decision row's close. Fills use the next open.
