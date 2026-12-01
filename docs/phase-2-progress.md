@@ -568,10 +568,16 @@ didn't borrow, but not funding. The bug is now fixed (see the next section).
 [phase-2-round-2-plan.md](phase-2-round-2-plan.md).** Don't change its rules. Publishing
 is paused, so don't push.
 
-**ON HOLD (1 December 2026): the calibration reached its stop limit** (results below).
-**Don't change code, rerun the calibration or run anything on real data.** Next, the user
-reviews the [draft plan for grouped matching](phase-2-round-2-grouped-matching-draft.md).
-**It's not approved.**
+**Only H2a and H2b may run for now (1 December 2026).** The user approved **one**
+real-data run, under the [H2-only note](phase-2-round-2-h2-run-note.md). **Check the trial
+log first. If it has any round 2 runs, even failed ones, don't run the command again.**
+After the run, STOP for the user's review.
+
+**H1 and H3 are on hold.** The calibration reached H3's stop limit, and H1 uses the same
+random test. The four decisions in the
+[grouped matching plan](phase-2-round-2-grouped-matching-draft.md) were approved and
+committed before the H2 run (`8800b9f`). **Don't build or run it until the user says to,
+and don't use H2's results to change it.**
 
 **Decisions (30 November 2026):** 1-5 are approved as recommended, and **6 was changed**.
 A strategy that passes every development test but can't be confirmed by the holdout may
@@ -588,9 +594,10 @@ passes.**
 | 4a. Calibration script, with its stop rule set before running it | Done (`11a86b5`) |
 | 4b. Pass rules, log, command, report and full made-up run | Done (`4af9dcc`, `0057c8c`) |
 | 4c. Calibration | **Finished: STOP.** H3 clustered reached its limit |
-| 4d. Grouped random comparison | **Draft plan waiting for the user's review.** Not built |
-| 5. Review, full tests and final code | On hold. The main code was reviewed, but **the full tests haven't been rerun** since the code changed |
-| 6. One real run, then **STOP for the user's review** | **On hold. Not run.** The trial count is still 176 |
+| 4d. Grouped random comparison (H1 and H3) | **Decisions approved** (`8800b9f`). Not built: it waits until after the H2 review |
+| 4e. H2-only note and code | Done. The note was committed by itself first (`dde7cd9`) |
+| 5. Review, full tests and final code (H2 only) | Done: **1,380 passed and none were skipped** (3 opt-in live tests not run). Everything the calibration loads matches `0057c8c` |
+| 6. One real run of H2a and H2b, then **STOP for the user's review** | **Next.** The trial count should go from 176 to 184 |
 
 **Built**
 - **Starting tests:** 1,204 passed and none were skipped (3 opt-in live tests not run).
