@@ -31,6 +31,7 @@ from signalbot.config import (
     TelegramSettings,
     load_config,
 )
+from signalbot.db.readonly import require_bot_login
 from signalbot.db.repository import Repository
 from signalbot.db.session import bot_lock, collector_lock, make_engine
 from signalbot.exchange.client import PublicExchange
@@ -413,6 +414,7 @@ def _bot(config: AppConfig) -> int:
     setup_logging(logging_config, secrets)
     engine = make_engine(database.url())
     try:
+        require_bot_login(engine)
         with bot_lock(engine) as check_lock:
             asyncio.run(run_bot(config, settings, engine, check_lock))
         return 1  # not reached: it only ends by raising an error
