@@ -144,6 +144,32 @@ class LoggingConfig(_Section):
     backup_count: int = Field(default=5, ge=0)
 
 
+class ApprovedSetup(_Section):
+    """The user's approval. A setup also needs a passing promotion record."""
+
+    strategy: str = Field(min_length=1)
+    variant: str = Field(min_length=1)
+    record: str = Field(pattern=r"^[A-Za-z0-9_-]+\.json$")  # in config/promotions
+
+
+class TelegramConfig(_Section):
+    scanning_enabled: bool
+    summary_time_utc: time
+    summary_max_delay_hours: int = Field(gt=0, lt=24)
+    entry_window_minutes: int = Field(gt=0, le=15)
+    # A scan that takes longer than this is stopped, and sends nothing.
+    scan_timeout_seconds: int = Field(gt=0, lt=300)
+    poll_seconds: int = Field(ge=5, le=60)
+    price_max_age_seconds: int = Field(ge=60, le=600)
+    price_max_difference: float = Field(gt=0, le=0.02)
+    # "off" is the only choice until the optional Claude review is built.
+    review: Literal["off"]
+    log_file: Path
+    # The variant each strategy uses. Any strategy not listed isn't scanned.
+    variants: dict[str, str]
+    approved: list[ApprovedSetup]
+
+
 class AppConfig(_Section):
     exchange: ExchangeConfig
     collection: CollectionConfig
@@ -154,6 +180,7 @@ class AppConfig(_Section):
     open_interest: OpenInterestConfig
     regime: RegimeConfig
     backtest: BacktestConfig
+    telegram: TelegramConfig
     logging: LoggingConfig
 
 
@@ -213,6 +240,60 @@ class ResearchDatabaseSettings(BaseSettings):
             port=self.port,
             database=self.db,
         )
+
+
+class BotDatabaseSettings(BaseSettings):
+    """The bot's login. It can write only to its own tables, and can't read OI values."""
+
+    model_config = SettingsConfigDict(
+        env_prefix="BOT_DB_",
+        env_file=PROJECT_ROOT / ".env",
+        env_file_encoding="utf-8",
+        extra="ignore",
+    )
+
+    host: str = "127.0.0.1"
+    port: int = 5432
+    db: str = "crypto_signals"
+    user: str = "signalbot_bot"
+    password: SecretStr = Field(min_length=1)
+
+    def url(self) -> URL:
+        return URL.create(
+            "postgresql+psycopg",
+            username=self.user,
+            password=self.password.get_secret_value(),
+            host=self.host,
+            port=self.port,
+            database=self.db,
+        )
+
+
+class TelegramSettings(BaseSettings):
+    """The bot's token, and the only person it talks to. All are required."""
+
+    model_config = SettingsConfigDict(
+        env_prefix="TELEGRAM_",
+        env_file=PROJECT_ROOT / ".env",
+        env_file_encoding="utf-8",
+        extra="ignore",
+        # Otherwise, an error message could include the token or an ID.
+        hide_input_in_errors=True,
+    )
+
+    bot_token: SecretStr = Field(min_length=1)
+    chat_id: int = Field(gt=0, repr=False)
+    admin_user_id: int = Field(gt=0, repr=False)
+
+    @model_validator(mode="after")
+    def _private_chat(self) -> "TelegramSettings":
+        # Telegram uses the same number for a person and their private chat.
+        if self.chat_id != self.admin_user_id:
+            raise ValueError("the chat must be the admin's own private chat")
+        return self
+
+    def secrets(self) -> list[str]:
+        return [self.bot_token.get_secret_value(), str(self.chat_id), str(self.admin_user_id)]
 
 
 def load_config(path: Path = DEFAULT_CONFIG) -> AppConfig:

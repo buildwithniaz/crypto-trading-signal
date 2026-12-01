@@ -114,6 +114,33 @@ max_positions = 5
 max_same_direction = 3
 max_open_risk = 0.025
 
+[telegram]
+# Keep this off until the scan has been timed and the user agrees to turn it on.
+scanning_enabled = false
+summary_time_utc = "01:00"
+summary_max_delay_hours = 6
+entry_window_minutes = 15
+scan_timeout_seconds = 240
+poll_seconds = 20
+price_max_age_seconds = 150
+# The largest allowed difference between the latest 1m candle and a live quote.
+price_max_difference = 0.01
+review = "off"
+# Separate from the collector's log: on Windows, two programs can't rotate one file.
+log_file = "logs/bot.log"
+# Every setup is labelled as a test unless it's listed here AND its record in
+# config/promotions passes every check (see bot/promotion.py). None qualify.
+approved = []
+
+# The first variant of each strategy in the existing fixed order, not chosen by
+# results. The user approved these on 1 December 2026.
+[telegram.variants]
+"A-1h" = "ema20-1.5R"
+"B-30m" = "immediate-1.5R"
+"B-1h" = "immediate-1.5R"
+"C-30m" = "same-bar-1.5R"
+"C-1h" = "same-bar-1.5R"
+
 [logging]
 level = "INFO"
 file = "logs/signalbot.log"
