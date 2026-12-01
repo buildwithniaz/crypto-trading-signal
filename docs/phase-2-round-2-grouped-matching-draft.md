@@ -1,8 +1,33 @@
-# Phase 2, round 2: grouped random comparison (DRAFT)
+# Phase 2, round 2: grouped random comparison
 
-**Status: DRAFT, written 1 December 2026. Not approved.** No code has been changed for
-this, and no round 2 strategy has run on real data. Nothing here may be built or run
-until the user approves it.
+**Status: the user approved all four decisions below on 1 December 2026, before any
+round 2 strategy ran on real data.** No code has been changed for this. **Don't build
+or run it yet.** That waits until after the user has reviewed the H2a and H2b run. (The
+filename still says "draft" so existing links keep working.)
+
+## Approval
+
+| # | Decision | Approved |
+|---|---|---|
+| 1 | How close together trades must be to share a group | **Within 24 hours** of the group's first signal |
+| 2 | The waves case | **It can stop the run** |
+| 3 | The random test alone | **Checked in every H1/H3 case**, including clustered ones |
+| 4 | H1 and H3 combined checks | **Added** |
+
+- **Why it's recorded now:** H2a and H2b will run on real data first, without H1 or H3.
+  This document was committed before that run, so H2's results can't affect it.
+- **Don't use H2's results to change anything here.** That includes the method, cases,
+  seeds and stop limits. Any change needs the user's approval, with the reason written
+  down.
+- **Where this document says to run "round 2" on real data later, that means H1 and H3
+  only.** It still needs the user's approval after their calibration passes. H2 runs
+  under its own note and doesn't run again. Together, the two runs should still take the
+  trial count from 176 to 196: 8 H2 variants first, then 12 for H1 and H3.
+- **Later H1/H3 run:** the command must check this document and must not allow any H2
+  rerun. Its starting trial count must include the H2 run. That change waits too.
+- The steps near the end don't give permission to start. **The user will say when.**
+
+## Scope
 
 It would replace only the H1/H3 "exact matching" steps and H1/H3 calibration in the
 [approved plan](phase-2-round-2-plan.md). **That plan's file stays unchanged.**
@@ -10,7 +35,7 @@ It would replace only the H1/H3 "exact matching" steps and H1/H3 calibration in 
 **These stay the same:** every pass rule and limit, all 20 variants, the signals, exits,
 costs, periods, holdout rules and H2. The trial count should still go from 176 to 196.
 
-## Decisions for the user
+## Decisions and recommendations
 
 | # | Decision | Recommendation |
 |---|---|---|
@@ -241,10 +266,10 @@ Use only made-up data and write these before running the calibration:
 - **Report and command:** the new counts, groups that can't be matched, and both plan
   checks below.
 
-## Steps, if approved
+## Steps, once the user says to start
 
-1. Record the user's decisions, mark this document as approved and **commit it by itself
-   before any code changes**. Keep this draft in Git history.
+1. **Done:** the user's decisions are recorded here and committed by themselves, before
+   any code changes. The draft is in Git history (`3855951`).
 2. Change only `matched.py` and the code that uses its results: logged runs, the report,
    the command's plan check, the calibration script and tests. Look for anything else
    that uses them before starting. If other rule code needs to change, stop and ask.
@@ -261,6 +286,6 @@ Use only made-up data and write these before running the calibration:
 7. **STOP and show the user the calibration and full test results. The real-data run
    stays on hold until the user approves it.** The earlier approval depended on passing
    the first calibration, so it doesn't cover this new method.
-8. If the user approves, run round 2 on real development data once, under the original
+8. If the user approves, run H1 and H3 on real development data once, under the original
    plan's rules. Then **STOP for review**. The holdout stays locked, paper trading still
    needs its own approved plan, and nothing gets pushed.
