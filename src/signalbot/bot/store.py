@@ -410,6 +410,18 @@ class Store:
                 .values(status=status, finished_at=now)
             )
 
+    def expire_queued(self, kinds: Iterable[str], now: datetime) -> None:
+        """Stop queued messages of these kinds. None of them has been sent."""
+        with self.engine.begin() as connection:
+            connection.execute(
+                update(messages)
+                .where(
+                    messages.c.kind.in_(list(kinds)),
+                    messages.c.status == MessageStatus.QUEUED,
+                )
+                .values(status=MessageStatus.EXPIRED, finished_at=now)
+            )
+
     def recover_interrupted(self, now: datetime) -> int:
         """Only call this when the bot starts. How many sends were cut off.
 

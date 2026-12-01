@@ -1,0 +1,233 @@
+"""Runs the bot: commands, signal updates, scans and the daily summary.
+
+It uses polling, so it needs no open ports and works the same on a VPS. A
+problem in one part is logged, and doesn't stop the others. Losing the
+database lock stops everything, because another copy could be running.
+"""
+
+import asyncio
+import logging
+import time
+from collections.abc import Awaitable, Callable
+from datetime import UTC, datetime, timedelta
+from typing import Any
+
+from sqlalchemy import Engine
+from telegram import Update
+from telegram.error import TelegramError
+from telegram.ext import Application
+
+from signalbot.bot.commands import Commands, add_handlers
+from signalbot.bot.data import CollectorRun, MarketData
+from signalbot.bot.labels import LabelGate
+from signalbot.bot.prices import PriceFeed
+from signalbot.bot.publisher import Publisher
+from signalbot.bot.review import make_reviewer
+from signalbot.bot.sender import Sender, TelegramTransport
+from signalbot.bot.single import KIND
+from signalbot.bot.store import Store
+from signalbot.bot.summary import DailySummary, FreshnessSummary
+from signalbot.bot.templates import time_text
+from signalbot.bot.tracker import SingleFollower, Tracker
+from signalbot.bot.worker import Worker
+from signalbot.config import AppConfig, TelegramSettings
+from signalbot.db.session import LockLost
+from signalbot.exchange.client import PublicExchange
+from signalbot.scanner.scan import ScanResult
+from signalbot.timeutils import TIMEFRAMES, floor_time
+
+log = logging.getLogger(__name__)
+
+SLOT = TIMEFRAMES["15m"]
+# Wait this long for every coin's newest candle. After that, scan anyway: coins
+# without it are left out.
+CANDLE_WAIT = timedelta(minutes=2)
+# Too late to start a scan, such as when the bot has only just started.
+LATEST_START = timedelta(seconds=150)
+SCAN_CHECK_SECONDS = 5
+MAX_CLOCK_AGE = timedelta(minutes=5)
+
+
+class ExchangeClock:
+    """This PC's clock, corrected to exchange time."""
+
+    def __init__(
+        self,
+        server_time: Callable[[], Awaitable[datetime]],
+        local_now: Callable[[], datetime] = lambda: datetime.now(UTC),
+    ) -> None:
+        self._server_time = server_time
+        self._local_now = local_now
+        self._offset = timedelta()
+        self._synced_at: datetime | None = None
+
+    async def sync(self) -> None:
+        self._offset = await self._server_time() - self._local_now()
+        self._synced_at = self._local_now()
+
+    def now(self) -> datetime:
+        return self._local_now() + self._offset
+
+    @property
+    def is_synced(self) -> bool:
+        if self._synced_at is None:
+            return False
+        return abs(self._local_now() - self._synced_at) <= MAX_CLOCK_AGE
+
+
+class ScanSchedule:
+    """Scans each 15m close once, after the collector has saved its candles."""
+
+    def __init__(
+        self,
+        store: Store,
+        config: AppConfig,
+        clock: ExchangeClock,
+        candles_ready: Callable[[datetime], Awaitable[bool]],
+        scan: Callable[[], Awaitable[ScanResult]],
+        publish: Callable[[ScanResult], Awaitable[int]],
+    ) -> None:
+        self._store = store
+        self._enabled = config.telegram.scanning_enabled
+        self._clock = clock
+        self._candles_ready = candles_ready
+        self._scan = scan
+        self._publish = publish
+        self._last: datetime | None = None
+
+    async def check(self) -> None:
+        if not self._enabled or not self._clock.is_synced or self._store.paused:
+            return
+        now = self._clock.now()
+        slot = floor_time(now, SLOT)
+        if slot == self._last:
+            return
+        resumed = self._store.setting("resumed_at")
+        if resumed is not None and slot <= datetime.fromisoformat(resumed):
+            self._last = slot
+            return
+        if now - slot > LATEST_START:
+            self._last = slot
+            log.info("too late to scan %s", slot.isoformat())
+            return
+        if now - slot < CANDLE_WAIT and not await self._candles_ready(slot):
+            return
+
+        self._last = slot
+        started = time.monotonic()
+        try:
+            result = await self._scan()
+            if result.decision_time != slot:
+                raise ValueError(f"the scan used {result.decision_time.isoformat()}")
+            sent = await self._publish(result)
+            outcome = (
+                f"{len(result.candidates)} found, {sent} queued, "
+                f"{len(result.skipped)} not scanned"
+            )
+        except Exception as error:
+            log.error("scan failed: %s", type(error).__name__)
+            outcome = f"⚠️ failed ({type(error).__name__})"
+        seconds = time.monotonic() - started
+        text = f"{time_text(slot)}: {outcome}, {seconds:.0f}s"
+        self._store.save_setting("last_scan", text, self._clock.now())
+
+
+async def repeat(
+    name: str, work: Callable[[], Awaitable[None]], seconds: float
+) -> None:
+    """Keep going after any error, except losing the lock."""
+    while True:
+        try:
+            await work()
+        except LockLost:
+            raise
+        except Exception as error:
+            # The type only: some errors include the token or a full URL.
+            log.error("%s failed: %s", name, type(error).__name__)
+        await asyncio.sleep(seconds)
+
+
+async def run_bot(
+    config: AppConfig,
+    settings: TelegramSettings,
+    engine: Engine,
+    check_lock: Callable[[], None],
+) -> None:
+    """Runs until it's stopped or loses the lock. Only call this with the lock held."""
+    exchange_id = config.exchange.primary
+    telegram = config.telegram
+    async with PublicExchange(exchange_id, config.retry) as exchange:
+        clock = ExchangeClock(exchange.server_time)
+        store = Store(engine)
+        gate = LabelGate(config)
+        data = MarketData(engine, config, exchange_id)
+        worker = Worker(telegram.scan_timeout_seconds)
+        application: Application[Any, Any, Any, Any, Any, Any] = (
+            Application.builder()
+            .token(settings.bot_token.get_secret_value())
+            .job_queue(None)
+            .build()
+        )
+        transport = TelegramTransport(application.bot, settings.chat_id)
+        sender = Sender(store, transport, gate, now=clock.now)
+        prices = PriceFeed(exchange, telegram, data.closed_15m)
+        follower = SingleFollower(store, gate, prices, exchange, clock.now)
+        # Add a follower here for each new kind of signal.
+        tracker = Tracker(store, gate, {KIND: follower}, clock.now)
+        publisher = Publisher(
+            store, sender, gate, tracker, make_reviewer(telegram.review), config, clock.now
+        )
+
+        async def freshness() -> FreshnessSummary:
+            return await asyncio.to_thread(data.freshness, clock.now())
+
+        async def last_run() -> CollectorRun | None:
+            return await asyncio.to_thread(data.last_run)
+
+        async def candles_ready(close: datetime) -> bool:
+            return await asyncio.to_thread(data.has_candles_until, close)
+
+        async def follow() -> None:
+            check_lock()
+            await sender.flush()
+            # Without the exchange's time, nothing can be checked.
+            await clock.sync()
+            await tracker.tick()
+            await sender.flush()
+
+        summary = DailySummary(
+            store, sender, telegram, worker.summary, freshness, clock.now
+        )
+        schedule = ScanSchedule(
+            store, config, clock, candles_ready, worker.scan, publisher.publish
+        )
+        commands = Commands(store, sender, telegram, freshness, last_run, clock.now)
+        add_handlers(application, commands, settings)
+
+        if cut_off := store.recover_interrupted(clock.now()):
+            log.warning("%d message(s) may not have arrived, and won't be resent", cut_off)
+
+        def polling_failed(error: TelegramError) -> None:
+            log.warning("Telegram polling failed: %s", type(error).__name__)
+
+        async with application:
+            await application.start()
+            assert application.updater is not None
+            try:
+                # Commands sent while the bot was off are kept and still work.
+                await application.updater.start_polling(
+                    allowed_updates=[Update.MESSAGE],
+                    drop_pending_updates=False,
+                    error_callback=polling_failed,
+                )
+                log.info("the bot is running; press Ctrl+C to stop it")
+                async with asyncio.TaskGroup() as tasks:
+                    tasks.create_task(repeat("updates", follow, telegram.poll_seconds))
+                    tasks.create_task(
+                        repeat("summary", summary.check, telegram.poll_seconds)
+                    )
+                    tasks.create_task(repeat("scan", schedule.check, SCAN_CHECK_SECONDS))
+            finally:
+                if application.updater.running:
+                    await application.updater.stop()
+                await application.stop()

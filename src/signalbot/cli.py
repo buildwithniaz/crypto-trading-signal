@@ -9,8 +9,11 @@ from collections.abc import Callable, Sequence
 from datetime import datetime
 from pathlib import Path
 
+from pydantic import ValidationError
 from sqlalchemy import Engine
 
+from signalbot.bot.service import run_bot
+from signalbot.bot.worker import run_worker
 from signalbot.collector.freshness import check_symbol, watchlist_is_fresh
 from signalbot.collector.gap_check import check_gaps
 from signalbot.collector.history_import import ImportReport, import_history
@@ -22,12 +25,14 @@ from signalbot.collector.runner import DATASETS, Collector, RunReport
 from signalbot.collector.scheduler import Scheduler
 from signalbot.config import (
     AppConfig,
+    BotDatabaseSettings,
     DatabaseSettings,
     ResearchDatabaseSettings,
+    TelegramSettings,
     load_config,
 )
 from signalbot.db.repository import Repository
-from signalbot.db.session import collector_lock, make_engine
+from signalbot.db.session import bot_lock, collector_lock, make_engine
 from signalbot.exchange.client import PublicExchange
 from signalbot.logging_setup import setup_logging
 from signalbot.regime.classifier import Regime
@@ -141,6 +146,11 @@ def build_parser() -> argparse.ArgumentParser:
     commands.add_parser(
         "scan", help="print setups on the latest closed 15m bar; sends nothing"
     )
+    commands.add_parser(
+        "bot", help="run the Telegram bot until Ctrl+C; it never places orders"
+    )
+    worker = commands.add_parser("bot-worker", help="used by the bot; don't run it yourself")
+    worker.add_argument("job", choices=["scan", "summary"])
     commands.add_parser("status", parents=[database], help="show data, gaps and freshness")
     commands.add_parser("run", parents=[database], help="keep data current until Ctrl+C")
     return parser
@@ -389,6 +399,33 @@ def _research(
         engine.dispose()
 
 
+def _bot(config: AppConfig) -> int:
+    """Uses only the bot's own login. Its worker uses the research login."""
+    try:
+        settings, database = TelegramSettings(), BotDatabaseSettings()
+    except ValidationError as error:
+        # The names only, because the values are secret.
+        names = {str(item["loc"][0]) for item in error.errors() if item["loc"]}
+        print(f"Missing or wrong in .env for the bot: {', '.join(sorted(names)) or 'IDs'}")
+        return 1
+    secrets = [*settings.secrets(), database.password.get_secret_value()]
+    logging_config = config.logging.model_copy(update={"file": config.telegram.log_file})
+    setup_logging(logging_config, secrets)
+    engine = make_engine(database.url())
+    try:
+        with bot_lock(engine) as check_lock:
+            asyncio.run(run_bot(config, settings, engine, check_lock))
+        return 1  # not reached: it only ends by raising an error
+    except KeyboardInterrupt:
+        log.info("the bot was stopped")
+        return 130
+    except Exception:
+        log.exception("the bot stopped")
+        return 1
+    finally:
+        engine.dispose()
+
+
 async def _execute(
     args: argparse.Namespace,
     config: AppConfig,
@@ -442,6 +479,10 @@ def main(argv: Sequence[str] | None = None) -> int:
         print(config.model_dump_json(indent=2))
         return 0
 
+    if args.command == "bot":
+        return _bot(config)
+    if args.command == "bot-worker":
+        return run_worker(args.job, config)
     if args.command == "scan":
         return _scan(config)
     if args.command == "develop":
