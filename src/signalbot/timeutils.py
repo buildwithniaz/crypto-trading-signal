@@ -6,6 +6,7 @@ EPOCH = datetime(1970, 1, 1, tzinfo=UTC)
 MILLISECOND = timedelta(milliseconds=1)
 
 TIMEFRAMES: dict[str, timedelta] = {
+    "1m": timedelta(minutes=1),  # only for tracking live signals; never stored
     "5m": timedelta(minutes=5),  # only for checking archive times; never collected
     "15m": timedelta(minutes=15),
     "30m": timedelta(minutes=30),

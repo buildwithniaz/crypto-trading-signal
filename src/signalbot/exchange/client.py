@@ -53,6 +53,13 @@ class MarkPrice:
 
 
 @dataclass(frozen=True)
+class Quote:
+    timestamp: datetime
+    bid: Decimal
+    ask: Decimal
+
+
+@dataclass(frozen=True)
 class FundingData:
     timestamp: datetime
     rate: Decimal
@@ -259,6 +266,31 @@ class PublicExchange:
             for row in rows
         }
         return {time: price for time, price in prices.items() if start <= time <= end}
+
+    async def quote(self, symbol: str) -> Quote:
+        """The best bid and ask now, for this exact contract. Never stored."""
+        if self.id != "binanceusdm":
+            raise InvalidData(f"live quotes aren't supported on {self.id}")
+
+        async def fetch() -> tuple[dict[str, Any], dict[str, Any]]:
+            await self._api.load_markets()
+            market = self._api.market(symbol)
+            params = {"symbol": market["id"]}
+            return market, await self._api.fapiPublicGetTickerBookTicker(params)
+
+        market, row = await self.retrier.run(f"quote {symbol}", fetch)
+        if market["symbol"] != symbol or row.get("symbol") != market["id"]:
+            raise InvalidData(f"a quote for another contract: {row}")
+        if not (market["swap"] and market["linear"] and market["settle"] == "USDT"):
+            raise InvalidData(f"{symbol} isn't a USDT perpetual")
+        quote = Quote(
+            from_ms(int(row["time"])),
+            to_decimal(row["bidPrice"]),
+            to_decimal(row["askPrice"]),
+        )
+        if not 0 < quote.bid <= quote.ask:
+            raise InvalidData(f"inconsistent quote: {row}")
+        return quote
 
     async def daily_quote_volumes(
         self, market: Market, start: datetime, end: datetime
