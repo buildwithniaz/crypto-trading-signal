@@ -1,4 +1,7 @@
-"""Round 2's report sections. H1 and H3 also get the standard sections and charts."""
+"""Round 2's report sections. H1 and H3 also get the standard sections and charts.
+
+Without H1 and H3, nothing is shown for them except why they weren't run.
+"""
 
 import math
 from collections import Counter
@@ -24,6 +27,14 @@ Study = TradeStudy | PortfolioStudy
 WORST_TRADES = 3
 
 
+NOT_RUN = (
+    "**H1 and H3 weren't run on real data, so this says nothing about whether they work.** "
+    "None of their signals were calculated. They share a random test. On made-up data without "
+    "an edge, H3 reached its stop limit for trades that happen together, and H1 was 1 below it. "
+    "Both wait for a new comparison that has to pass calibration first. **The pass limits still "
+    "allow for four strategies,** so running only two didn't make them easier.",
+)
+
 # --- the result -----------------------------------------------------------------------------
 
 
@@ -48,9 +59,13 @@ def summary(
         ]
     else:
         lines = [
-            "**No edge found. No strategy passed every development test, so none can use the "
+            "**No edge found. No strategy "
+            + ("" if trades else "that was run ")
+            + "passed every development test, so none can use the "
             f"holdout or paper trading.** {HOLDOUT_NOTE}",
         ]
+    if not trades:
+        lines += ["", *NOT_RUN]
     rows = []
     for study in studies:
         failed = [check.name for check in study.checks if not check.passed]
@@ -118,6 +133,12 @@ def _checks(title: str, studies: Sequence[Study]) -> list[str]:
 def _baselines(
     studies: Sequence[Study], holds: Mapping[str, HoldResult], btc_sharpe: float | None
 ) -> list[str]:
+    risk = (
+        " H1 and H3 risk only 0.5% per trade, so **their total returns can't be compared "
+        "directly**."
+        if any(isinstance(study, TradeStudy) for study in studies)
+        else ""
+    )
     rows = []
     for name, hold in holds.items():
         shown = _plain(btc_sharpe) if name == "BTC" else _plain(_hold_sharpe(hold))
@@ -141,8 +162,7 @@ def _baselines(
         "",
         "The same period, fees, slippage and funding. The baselines were run again and match "
         "the corrected round 1 results exactly. Costs and funding are in dollars, starting "
-        "from $10,000. H1 and H3 risk only 0.5% per trade, so **their total returns can't be "
-        "compared directly**. The strategies' own costs are below.",
+        f"from $10,000.{risk} The strategies' own costs are below.",
         "",
         *table(
             ["", "Total return", "Max drawdown", "Sharpe ratio", "Fees and slippage ($)",
@@ -162,6 +182,8 @@ def _hold_sharpe(hold: HoldResult) -> float | None:
 
 def trade_summary(studies: Sequence[TradeStudy]) -> list[str]:
     """Gross, costs and net for tests and training, random entries and extra tests."""
+    if not studies:
+        return []
     rows = []
     for study in studies:
         m = study.main.metrics
@@ -661,6 +683,11 @@ def _portfolio_notes(study: PortfolioStudy) -> list[str]:
 
 def choices_section(studies: Sequence[Study]) -> list[str]:
     folds = [choice.fold.name for choice in studies[0].choices]
+    trades = (
+        "H1 needs at least 30 trades and H3 needs at least 20, both with an average above 0. "
+        if any(isinstance(study, TradeStudy) for study in studies)
+        else ""
+    )
     rows = []
     for index, name in enumerate(folds):
         chosen = [study.choices[index].chosen for study in studies]
@@ -669,9 +696,9 @@ def choices_section(studies: Sequence[Study]) -> list[str]:
     return [
         "## Chosen variants",
         "",
-        "To qualify in training, H1 needs at least 30 trades and H3 needs at least 20, both "
-        "with an average above 0. H2a and H2b need at least 60 days with positions and a "
-        "Sharpe ratio above 0. **The final row wasn't used for any of these test results.**",
+        f"To qualify in training, {trades}H2a and H2b need at least 60 days with positions "
+        "and a Sharpe ratio above 0. **The final row wasn't used for any of these test "
+        "results.**",
         "",
         *table(["Test period", *(study.name for study in studies)], rows),
     ]

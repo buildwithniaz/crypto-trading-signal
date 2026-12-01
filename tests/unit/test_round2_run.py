@@ -17,6 +17,7 @@ from signalbot.config import PROJECT_ROOT, load_config
 from signalbot.marketdata.funding import FundingHistory
 from signalbot.marketdata.history import load_excluded_candles
 from signalbot.research import (
+    dataset,
     hold_run,
     matched,
     rotation_study,
@@ -34,6 +35,7 @@ from signalbot.research.report import DataSource, write_report
 from signalbot.research.round2 import Round2, RunInfo
 from signalbot.research.round2_report import side_totals
 from signalbot.research.round2_run import (
+    NOTE,
     PLAN,
     AlreadyRun,
     BaselinesChanged,
@@ -42,6 +44,7 @@ from signalbot.research.round2_run import (
     build_report,
     check_holds,
     check_log,
+    check_note,
     check_plan,
     develop_round_2,
     reference_holds,
@@ -293,6 +296,70 @@ def test_full_report(
         assert "**No edge found." in text
 
 
+@pytest.mark.parametrize("chosen", [True, False])
+def test_h2_only_report(
+    study: Round2, tmp_path: Path, monkeypatch: pytest.MonkeyPatch, chosen: bool
+) -> None:
+    if chosen:
+        use_every_fold(monkeypatch)
+    else:
+        monkeypatch.setattr(rotation_study, "choose", lambda *_: None)
+    portfolios = [study.run_rotation(ROTATIONS[name]) for name in round2_run.RUN_NOW]
+    holds = {"BTC": study.btc_hold, "Each month's watchlist, equal amounts": study.btc_hold}
+    path = tmp_path / "h2.md"
+    report = build_report(
+        study, [], portfolios, holds, CODE, "d" * 64, END,
+        [DataSource("Candles", "made up", START, END)], load_excluded_candles(), path,
+    )  # fmt: skip
+    write_report(report, path)
+    text = path.read_text(encoding="utf-8")
+    check_h2_only_text(text)
+    assert "**Rule variants: 176 before round 2, and 8 now.**" in text
+    assert f"**Period:** {START:%Y-%m-%d %H:%M} to {END:%Y-%m-%d %H:%M} UTC" in text
+    for strategy in ROTATIONS.values():
+        for variant in strategy.variants:
+            assert f"| {strategy.name} | {variant.name} |" in text
+    assert "nan" not in text.lower().replace("binance", "")
+    assert " inf" not in text
+    images = [part.split(")")[0] for part in text.split("](")[1:] if ".png)" in part]
+    assert len(images) == 2
+    assert all((tmp_path / image).is_file() for image in images)
+    if not chosen:
+        assert "**No edge found. No strategy that was run passed" in text
+
+
+def check_h2_only_text(text: str) -> None:
+    """It says why H1 and H3 weren't run, and shows no results for them."""
+    assert text.startswith("# Phase 2, round 2 development report: H2a and H2b\n")
+    assert text.count("H1 and H3 weren't run on real data") == 1
+    assert "The pass limits still allow for four strategies" in text
+    assert "There are no trades per week" in text
+    assert text.count(HOLDOUT_NOTE) == 1
+    assert round2_run.NOTE_SHA256 in text
+    assert round2_run.PLAN_SHA256 in text
+    for heading in (
+        "## Result", "### H2a and H2b: pass rules", "### Compared with buy and hold",
+        "## Chosen variants", "## H2a and H2b: before costs, costs and after costs",
+        "### H2a and H2b: training results for every variant",
+        "### H2a and H2b: random coins", "## H2a, walk-forward", "## H2b, walk-forward",
+        "## December 2023 list: DOT or SUI", "## Excluded archive candles", "## Data sources",
+    ):  # fmt: skip
+        assert text.count(f"{heading}\n") >= 1, heading
+    for wrong in (
+        "# H1", "# H3", "| H1 ", "| H3 ", "## Results", "## Signal frequency",
+        "95% ranges", "0.5% per trade", "H1 needs at least",
+    ):  # fmt: skip
+        assert wrong not in text, wrong
+    width = None
+    for line in text.splitlines():
+        if not line.startswith("|"):
+            width = None
+        else:
+            cells = line.count("|") - line.count("\\|")
+            width = width or cells
+            assert cells == width, line
+
+
 def test_passing_never_approves_paper_trading_or_the_holdout(
     study: Round2, monkeypatch: pytest.MonkeyPatch
 ) -> None:
@@ -323,6 +390,20 @@ def test_the_real_plan_is_the_approved_one(tmp_path: Path) -> None:
     changed.write_bytes(original.replace(b"at least 100 trades", b"at least 10 trades", 1) + b" ")
     with pytest.raises(PlanChanged, match="doesn't match"):
         check_plan(round2_run.PLAN_COMMIT, changed)
+
+
+def test_the_real_note_is_the_approved_one(tmp_path: Path) -> None:
+    check_note(round2_run.NOTE_COMMIT)
+    with pytest.raises(PlanChanged, match="the note was last changed"):
+        check_note(round2_run.PLAN_COMMIT)
+    changed = tmp_path / "note.md"
+    original = NOTE.read_bytes().replace(b"\r\n", b"\n")
+    changed.write_bytes(original.replace(b"\n", b"\r\n"))
+    check_note(round2_run.NOTE_COMMIT, changed)  # only the line endings changed
+    changed.write_bytes(original + b" ")
+    with pytest.raises(PlanChanged, match="doesn't match the approved note"):
+        check_note(round2_run.NOTE_COMMIT, changed)
+    assert round2_run.RUN_NOW == tuple(ROTATIONS) == ("H2a", "H2b")
 
 
 def test_the_plan_commit_comes_from_git() -> None:
@@ -416,13 +497,17 @@ def test_nothing_is_read_if_the_code_plan_or_log_is_wrong(
     monkeypatch.setattr(round2_run, "TRIAL_LOG", copied_log(tmp_path).path)
     good = round2_run.PLAN_COMMIT
 
-    def start(code: CodeVersion, plan_commit: str) -> None:
-        develop_round_2(None, None, code, plan_commit)  # type: ignore[arg-type]
+    def start(
+        code: CodeVersion, plan_commit: str, note_commit: str = round2_run.NOTE_COMMIT
+    ) -> None:
+        develop_round_2(None, None, code, plan_commit, note_commit)  # type: ignore[arg-type]
 
     with pytest.raises(UncommittedCode):
         start(replace(CODE, uncommitted_changes=True), good)
     with pytest.raises(PlanChanged):
         start(CODE, "0" * 40)
+    with pytest.raises(PlanChanged, match="the note"):
+        start(CODE, good, "0" * 40)
     with pytest.raises(AssertionError, match="data was read"):
         start(CODE, good)
     with TrialLog(round2_run.TRIAL_LOG).record(Trial("H1", "x", "none", "r", "s"), {}):
@@ -437,7 +522,10 @@ NAMES = ("BTCUSDT", *(f"C{number:02}USDT" for number in range(19)))
 def test_the_whole_command_on_made_up_history(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    """Everything except the database. The real run happens only once."""
+    """Everything except the database. The real run happens only once.
+
+    H1 and H3 never run, and their signals are never calculated.
+    """
     source = make_market(days=212, coins=NAMES, seed=3)
     june, july, end = (pd.Timestamp(f"2026-0{m}-01", tz="UTC") for m in (6, 7, 8))
     april = pd.Timestamp("2026-04-15", tz="UTC")
@@ -494,18 +582,69 @@ def test_the_whole_command_on_made_up_history(
     monkeypatch.setattr(round2.Round2.__init__, "__defaults__", (3,))
     use_every_fold(monkeypatch)
 
-    path = develop_round_2(None, config, CODE, round2_run.PLAN_COMMIT)
+    # H2's results don't depend on whether H1's and H3's signals are calculated.
+    def results(strategies: list) -> list:
+        found = build_dataset(made.candles, made.funding, made.lists, strategies, **start)
+        study = Round2(
+            found, made.lists, config.backtest, TrialLog(tmp_path / f"{len(strategies)}.jsonl"),
+            RunInfo("r", "s", {}), "BTCUSDT", holds["BTC"],
+        )  # fmt: skip
+        return [study.run_rotation(ROTATIONS[name]) for name in round2_run.RUN_NOW]
+
+    original = results(list(SLOW_STRATEGIES.values()))
+    without_signals = results([])
+
+    def never(*_: object, **__: object) -> None:
+        raise AssertionError("H1 or H3 was used")
+
+    monkeypatch.setattr(dataset, "find_signals", never)
+    monkeypatch.setattr(round2.Round2, "run_trades", never)
+    real_rotation = round2.Round2.run_rotation
+    ran = []
+
+    def rotation(self, strategy):  # noqa: ANN001, ANN202
+        ran.append(real_rotation(self, strategy))
+        return ran[-1]
+
+    monkeypatch.setattr(round2.Round2, "run_rotation", rotation)
+
+    def command() -> Path:
+        return develop_round_2(
+            None, config, CODE, round2_run.PLAN_COMMIT, round2_run.NOTE_COMMIT
+        )
+
+    path = command()
+    assert [item.name for item in ran] == ["H2a", "H2b"]
+    for other in (original, without_signals):
+        for mine, theirs in zip(ran, other, strict=True):
+            assert mine.results == theirs.results
+            assert mine.checks == theirs.checks
+            assert mine.choices == theirs.choices
+            assert mine.final_scores == theirs.final_scores
+            np.testing.assert_array_equal(mine.main.equity, theirs.main.equity)
+            assert mine.random is not None and theirs.random is not None
+            np.testing.assert_array_equal(mine.random.sharpe, theirs.random.sharpe)
+            np.testing.assert_array_equal(
+                mine.random.before_costs, theirs.random.before_costs
+            )
     text = path.read_text(encoding="utf-8")
-    assert "**Rule variants: 176 before round 2, and 196 now.**" in text
+    check_h2_only_text(text)
+    assert "**Rule variants: 176 before round 2, and 184 now.**" in text
+    assert rule_variants(trials) == 184
     assert "They affect these coins: C07." in text
     entries = [e for e in trials.entries() if e["event"] == "started"][760:]
     assert all(e["details"]["plan"] == round2_run.PLAN_SHA256 for e in entries)
     assert all(e["details"]["plan_commit"] == round2_run.PLAN_COMMIT for e in entries)
-    # The baselines come first, before any strategy.
-    assert [e["trial"]["strategy"] for e in entries[:3]] == ["buy-and-hold"] * 2 + ["H1"]
+    assert all(e["details"]["note"] == round2_run.NOTE_SHA256 for e in entries)
+    assert all(e["details"]["note_commit"] == round2_run.NOTE_COMMIT for e in entries)
+    # The baselines come first. Then each H2 strategy has 4 training runs, 4 tests,
+    # the random portfolios and the bootstrap.
+    assert [e["trial"]["strategy"] for e in entries] == (
+        ["buy-and-hold"] * 2 + ["H2a"] * 10 + ["H2b"] * 10
+    )
     assert trials.counts().failed == 0
     with pytest.raises(AlreadyRun):
-        develop_round_2(None, config, CODE, round2_run.PLAN_COMMIT)
+        command()
 
     # A baseline that doesn't match stops the run before any strategy.
     second = tmp_path / "second"
@@ -514,7 +653,7 @@ def test_the_whole_command_on_made_up_history(
     monkeypatch.setattr(round2_run, "TRIAL_LOG", other.path)
     expected["BTC"]["costs"] += 1e-9
     with pytest.raises(BaselinesChanged, match="costs"):
-        develop_round_2(None, config, CODE, round2_run.PLAN_COMMIT)
+        command()
     assert rule_variants(other) == 176
     # Different data stops it before anything runs.
     third = tmp_path / "third"
@@ -523,7 +662,7 @@ def test_the_whole_command_on_made_up_history(
     monkeypatch.setattr(round2_run, "TRIAL_LOG", untouched.path)
     inputs["data"] = "d" * 64
     with pytest.raises(BaselinesChanged, match="don't match round 1"):
-        develop_round_2(None, config, CODE, round2_run.PLAN_COMMIT)
+        command()
     assert untouched.counts().runs == 760
 
 

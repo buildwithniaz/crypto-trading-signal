@@ -1,8 +1,11 @@
-"""Load the development data, run round 2 once and write its report.
+"""Load the development data, run H2a and H2b once and write their report.
 
-The plan, the code, the trial log and the inputs are checked first. The buy-and-hold
-baselines run next, and must match round 1's corrected results exactly before
-any strategy runs.
+The plan, the H2-only note, the code, the trial log and the inputs are checked
+first. The buy-and-hold baselines run next, and must match round 1's corrected
+results exactly before either strategy runs.
+
+H1 and H3 aren't run, and their signals are never calculated. Running them later
+needs another approved change.
 """
 
 import hashlib
@@ -49,6 +52,11 @@ PLAN = PROJECT_ROOT / "docs" / "phase-2-round-2-plan.md"
 # The approved plan. It was committed by itself, before any round 2 code.
 PLAN_SHA256 = "2b58dd949d8aa4d963ff5b8b30493d207afa08eed1a0d3cf6585a57dbdf56885"
 PLAN_COMMIT = "285d99df84d9247d9229ab397a51b6abbc955c71"
+# The approved note that limits this run to H2a and H2b.
+NOTE = PROJECT_ROOT / "docs" / "phase-2-round-2-h2-run-note.md"
+NOTE_SHA256 = "31016361b4972eece65d2e008df45c59e303db6e720d4dcce2cba4391299027a"
+NOTE_COMMIT = "dde7cd976915c49b5c6181006872070d16b2eee3"
+RUN_NOW = ("H2a", "H2b")
 VARIANTS_BEFORE = 176
 # The corrected round 1 baselines.
 BASELINE_COMMIT = "8af85084410fa8fb172ccc38e2905ccfde371a44"
@@ -62,7 +70,7 @@ SURVIVORSHIP = (
 
 
 class PlanChanged(RuntimeError):
-    """The plan isn't the approved one."""
+    """The plan or the H2-only note isn't the approved one."""
 
 
 class AlreadyRun(RuntimeError):
@@ -74,11 +82,19 @@ class BaselinesChanged(RuntimeError):
 
 
 def check_plan(plan_commit: str, path: Path = PLAN) -> None:
+    _check_document("plan", path, plan_commit, PLAN_SHA256, PLAN_COMMIT)
+
+
+def check_note(note_commit: str, path: Path = NOTE) -> None:
+    _check_document("note", path, note_commit, NOTE_SHA256, NOTE_COMMIT)
+
+
+def _check_document(name: str, path: Path, commit: str, sha256: str, approved: str) -> None:
     content = path.read_bytes().replace(b"\r\n", b"\n")  # Git may change line endings
-    if hashlib.sha256(content).hexdigest() != PLAN_SHA256:
-        raise PlanChanged(f"{path.name} doesn't match the approved plan")
-    if plan_commit != PLAN_COMMIT:
-        raise PlanChanged(f"the plan was last changed in {plan_commit}, not {PLAN_COMMIT}")
+    if hashlib.sha256(content).hexdigest() != sha256:
+        raise PlanChanged(f"{path.name} doesn't match the approved {name}")
+    if commit != approved:
+        raise PlanChanged(f"the {name} was last changed in {commit}, not {approved}")
 
 
 def check_log(trials: TrialLog) -> None:
@@ -141,11 +157,13 @@ def develop_round_2(
     config: AppConfig,
     code: CodeVersion,
     plan_commit: str,
+    note_commit: str,
 ) -> Path:
     """Uses only the research login, and only data from before the holdout."""
     if code.uncommitted_changes:
         raise UncommittedCode("commit the code before running real backtests")
     check_plan(plan_commit)
+    check_note(note_commit)
     trials = TrialLog(TRIAL_LOG)
     check_log(trials)
     expected_inputs, expected_holds = reference_holds(trials)
@@ -161,8 +179,9 @@ def develop_round_2(
     if {**inputs, "settings": settings} != expected_inputs:
         raise BaselinesChanged("the data, watchlists or settings don't match round 1")
     lists, bad_candles, sources = history.lists, history.bad_candles, history.sources()
+    # No trade strategies, so no H1 or H3 signals are calculated. H2 doesn't use them.
     data = build_dataset(
-        history.candles, history.funding, lists, list(SLOW_STRATEGIES.values()),
+        history.candles, history.funding, lists, [],
         start=DEVELOPMENT_START, end=DEVELOPMENT_END, btc=BTC,
         block_alt_longs=config.regime.block_alt_longs_in_btc_downtrend,
     )  # fmt: skip
@@ -174,6 +193,8 @@ def develop_round_2(
         "commit": code.commit,
         "plan": PLAN_SHA256,
         "plan_commit": plan_commit,
+        "note": NOTE_SHA256,
+        "note_commit": note_commit,
         **inputs,
     }
     info = RunInfo(code.rules, settings, details)
@@ -186,10 +207,9 @@ def develop_round_2(
     check_holds(holds, expected_holds)
 
     study = Round2(data, lists, config.backtest, trials, info, BTC, holds[BTC_HOLD])
-    trades = [study.run_trades(strategy) for strategy in SLOW_STRATEGIES.values()]
-    portfolios = [study.run_rotation(strategy) for strategy in ROTATIONS.values()]
+    portfolios = [study.run_rotation(ROTATIONS[name]) for name in RUN_NOW]
     report = build_report(
-        study, trades, portfolios, holds, code, data_hash, data_end.to_pydatetime(), sources,
+        study, [], portfolios, holds, code, data_hash, data_end.to_pydatetime(), sources,
         bad_candles, REPORT,
     )  # fmt: skip
     write_report(report, REPORT)
@@ -208,10 +228,12 @@ def build_report(
     bad_candles: Excluded,
     path: Path,
 ) -> Report:
+    """Without `trades`, it says that H1 and H3 weren't run, and why."""
     charts = path.parent / f"{path.stem}-charts"
     data, trials = study.data, study.trials
+    names = "" if trades else ": H2a and H2b"
     return Report(
-        title="Phase 2, round 2 development report",
+        title=f"Phase 2, round 2 development report{names}",
         purpose="Round 2 walk-forward tests, before the holdout. Development results only.",
         generated=datetime.now(UTC),
         data_as_of=data_end,
@@ -233,10 +255,21 @@ def build_report(
             )
             for item in trades
         ],
+        period=study.period,
         warnings=_warnings(data, bad_candles),
         summary=[
             f"- **Approved plan:** [{PLAN.name}]({PLAN.name}), commit `{PLAN_COMMIT[:12]}`, "
             f"SHA-256 `{PLAN_SHA256[:12]}`. It was committed by itself, before any round 2 code.",
+            *(
+                []
+                if trades
+                else [
+                    f"- **Approved H2-only note:** [{NOTE.name}]({NOTE.name}), commit "
+                    f"`{NOTE_COMMIT[:12]}`, SHA-256 `{NOTE_SHA256[:12]}`. It was committed by "
+                    "itself, before its code changes and before any round 2 strategy ran on "
+                    "real data."
+                ]
+            ),
             "- **The variant count above** also includes test procedures, such as random "
             "entries and buy-and-hold. The next section has the number of rule variants.",
             "",
@@ -250,11 +283,22 @@ def build_report(
             ),
             *choices_section([*trades, *portfolios]),
             *trade_summary(trades),
-            "> **The \"Results\" and \"Signal frequency\" sections below cover only H1 and H3.** "
-            "H2a and H2b hold portfolios, so they don't have separate trades. Their sections come "
-            "after H3's. The 95% ranges for H1 and H3 resample whole weeks, as in round 1. "
-            "They aren't the bootstrap used in the pass rules.",
-            "",
+            *(
+                [
+                    "> **The \"Results\" and \"Signal frequency\" sections below cover only H1 and "
+                    "H3.** H2a and H2b hold portfolios, so they don't have separate trades. Their "
+                    "sections come after H3's. The 95% ranges for H1 and H3 resample whole "
+                    "weeks, as in round 1. They aren't the bootstrap used in the pass rules.",
+                    "",
+                ]
+                if trades
+                else [
+                    "> **There are no trades per week,** because H2a and H2b hold portfolios. "
+                    "Their rebalances and orders per week are below. An order isn't a trade: "
+                    "it opens, changes or closes a position.",
+                    "",
+                ]
+            ),
         ],
         sections=[
             *portfolio_sections(portfolios, data, study.btc, charts),
@@ -264,6 +308,7 @@ def build_report(
             "",
             f"- **Watchlists:** `{str(study.info.details['watchlists'])[:12]}`",
             f"- **Plan:** `{PLAN_SHA256}`",
+            *([] if trades else [f"- **H2-only note:** `{NOTE_SHA256}`"]),
             "",
         ],
     )

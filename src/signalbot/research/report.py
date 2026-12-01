@@ -70,6 +70,8 @@ class Report:
     # Markdown lines: shown after the header, and after the strategies.
     summary: Sequence[str] = ()
     sections: Sequence[str] = ()
+    # Needed if there are no trade strategies to take it from.
+    period: Period | None = None
 
     def __post_init__(self) -> None:
         if not self.survivorship.strip():
@@ -77,6 +79,8 @@ class Report:
         if not self.sources:
             raise ValueError("every report must list its data sources")
         periods = {(s.period.start, s.period.end) for s in self.strategies}
+        if self.period is not None:
+            periods.add((self.period.start, self.period.end))
         if len(periods) != 1:
             raise ValueError("every strategy must cover the same period")
 
@@ -90,7 +94,7 @@ def write_report(report: Report, path: Path) -> None:
         *_header(report),
         *report.summary,
         *_sources(report),
-        *_overview(report),
+        *(_overview(report) if report.strategies else []),
     ]
     for strategy in report.strategies:
         image = charts / f"{_slug(f'{strategy.name}-{strategy.variant}')}.png"
@@ -108,7 +112,8 @@ def write_report(report: Report, path: Path) -> None:
 
 
 def _header(report: Report) -> list[str]:
-    period = report.strategies[0].period
+    period = report.period or report.strategies[0].period
+    ranges = " The 95% ranges below don't correct for this." if report.strategies else ""
     changed = " **(with uncommitted changes)**" if report.code.uncommitted_changes else ""
     return [
         f"> **Survivorship bias:** {report.survivorship}",
@@ -123,8 +128,7 @@ def _header(report: Report) -> list[str]:
         f"- **Settings:** `{report.settings[:12]}`. **Data:** `{report.data[:12]}`.",
         f"- **Variants tried so far:** {report.trials.variants}, in {report.trials.runs} runs "
         f"({report.trials.failed} failed or unfinished). **The more variants are tried, the "
-        "more likely it is that one looks good by luck.** The 95% ranges below don't "
-        "correct for this.",
+        f"more likely it is that one looks good by luck.**{ranges}",
         "",
     ]
 

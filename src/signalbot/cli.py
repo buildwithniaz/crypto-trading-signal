@@ -32,7 +32,7 @@ from signalbot.exchange.client import PublicExchange
 from signalbot.logging_setup import setup_logging
 from signalbot.regime.classifier import Regime
 from signalbot.research.hold_run import hold_baselines
-from signalbot.research.round2_run import PLAN, develop_round_2
+from signalbot.research.round2_run import NOTE, PLAN, develop_round_2
 from signalbot.research.run import develop
 from signalbot.scanner.scan import ScanResult, scan
 from signalbot.universe.build import (
@@ -141,7 +141,7 @@ def build_parser() -> argparse.ArgumentParser:
     )
     commands.add_parser(
         "develop-round-2",
-        help="run round 2's approved plan once and write its report; no holdout data",
+        help="run round 2's H2a and H2b once and write their report; no holdout data",
     )
     commands.add_parser(
         "scan", help="print setups on the latest closed 15m bar; sends nothing"
@@ -453,7 +453,8 @@ def main(argv: Sequence[str] | None = None) -> int:
         return _research(config, develop)
     if args.command == "develop-round-2":
         return _research(
-            config, lambda *arguments: develop_round_2(*arguments, last_change(PLAN))
+            config,
+            lambda *arguments: develop_round_2(*arguments, last_change(PLAN), last_change(NOTE)),
         )
     if args.command == "buy-and-hold":
         return _research(config, hold_baselines)
