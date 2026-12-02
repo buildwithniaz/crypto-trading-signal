@@ -43,6 +43,7 @@ from signalbot.research.round2_run import (
     UncommittedCode,
     build_report,
     check_holds,
+    check_grouping,
     check_log,
     check_note,
     check_plan,
@@ -304,7 +305,7 @@ def test_h2_only_report(
         use_every_fold(monkeypatch)
     else:
         monkeypatch.setattr(rotation_study, "choose", lambda *_: None)
-    portfolios = [study.run_rotation(ROTATIONS[name]) for name in round2_run.RUN_NOW]
+    portfolios = [study.run_rotation(ROTATIONS[name]) for name in round2_run.H2_RUN]
     holds = {"BTC": study.btc_hold, "Each month's watchlist, equal amounts": study.btc_hold}
     path = tmp_path / "h2.md"
     report = build_report(
@@ -403,7 +404,28 @@ def test_the_real_note_is_the_approved_one(tmp_path: Path) -> None:
     changed.write_bytes(original + b" ")
     with pytest.raises(PlanChanged, match="doesn't match the approved note"):
         check_note(round2_run.NOTE_COMMIT, changed)
-    assert round2_run.RUN_NOW == tuple(ROTATIONS) == ("H2a", "H2b")
+    assert round2_run.H2_RUN == tuple(ROTATIONS) == ("H2a", "H2b")
+    assert round2_run.RUN_NOW == tuple(SLOW_STRATEGIES) == ("H1", "H3")
+
+
+def test_the_real_grouping_document_is_the_approved_one(tmp_path: Path) -> None:
+    check_grouping(round2_run.GROUPING_COMMIT)
+    assert round2_run.GROUPING_COMMIT.startswith("8800b9f")
+    with pytest.raises(PlanChanged, match="grouped matching document was last changed"):
+        check_grouping(round2_run.NOTE_COMMIT)
+    changed = tmp_path / "grouping.md"
+    original = round2_run.GROUPING.read_bytes().replace(b"\r\n", b"\n")
+    changed.write_bytes(original.replace(b"\n", b"\r\n"))
+    check_grouping(round2_run.GROUPING_COMMIT, changed)
+    changed.write_bytes(original.replace(b"Within 24 hours", b"Within 48 hours", 1))
+    with pytest.raises(PlanChanged, match="doesn't match the approved grouped"):
+        check_grouping(round2_run.GROUPING_COMMIT, changed)
+
+
+def test_the_h1_and_h3_report_never_replaces_the_h2_report() -> None:
+    assert round2_run.REPORT != round2_run.H2_REPORT
+    assert round2_run.REPORT.name == "phase-2-round-2-h1-h3-report.md"
+    assert round2_run.H2_REPORT.is_file()
 
 
 def test_the_plan_commit_comes_from_git() -> None:
@@ -412,30 +434,46 @@ def test_the_plan_commit_comes_from_git() -> None:
     assert last_change(PROJECT_ROOT / "does-not-exist") == ""
 
 
-def copied_log(tmp_path: Path) -> TrialLog:
-    """Round 1's log, without any round 2 lines that were added later."""
+ROUND_1_LINES, H2_LINES = 1520, 1564
+
+
+def copied_log(tmp_path: Path, lines: int = H2_LINES) -> TrialLog:
+    """The log up to the end of the H2 run, without anything added later."""
     path = tmp_path / "log.jsonl"
-    lines = TRIAL_LOG.read_text(encoding="utf-8").splitlines()[:1520]
-    path.write_text("\n".join(lines) + "\n", encoding="utf-8", newline="\n")
+    path.parent.mkdir(parents=True, exist_ok=True)
+    found = TRIAL_LOG.read_text(encoding="utf-8").splitlines()[:lines]
+    path.write_text("\n".join(found) + "\n", encoding="utf-8", newline="\n")
     return TrialLog(path)
 
 
-def test_the_log_must_have_exactly_176_rule_variants_and_no_round_2_runs(tmp_path: Path) -> None:
+def test_the_log_must_have_the_complete_h2_run_and_184_rule_variants(tmp_path: Path) -> None:
     trials = copied_log(tmp_path)
     check_log(trials)
-    with pytest.raises(AlreadyRun, match="0 rule variants"):
+    assert rule_variants(trials) == 184
+    with pytest.raises(AlreadyRun, match="complete H2 run"):
+        check_log(copied_log(tmp_path / "a", ROUND_1_LINES))
+    (tmp_path / "b").mkdir()
+    with pytest.raises(AlreadyRun, match="complete H2 run"):
+        check_log(copied_log(tmp_path / "b", H2_LINES - 1))  # the last run didn't finish
+    with pytest.raises(AlreadyRun, match="complete H2 run"):
         check_log(TrialLog(tmp_path / "empty.jsonl"))
     with trials.record(Trial("B-1h", "another", "none", "r", "s"), {}):
         pass
-    with pytest.raises(AlreadyRun, match="177 rule variants"):
+    with pytest.raises(AlreadyRun, match="185 rule variants"):
         check_log(trials)
 
 
 @pytest.mark.parametrize(
     ("strategy", "details"),
-    [("H1", {}), ("H2b", {}), ("buy-and-hold", {"plan": "approved"})],
+    [
+        ("H1", {}),
+        ("H3", {"note": round2_run.NOTE_SHA256}),
+        ("H2b", {}),
+        ("H2a", {"note": round2_run.NOTE_SHA256, "grouping": "x"}),
+        ("buy-and-hold", {"plan": "approved"}),
+    ],
 )
-def test_round_2_cannot_run_twice_even_if_the_first_run_failed(
+def test_h1_and_h3_cannot_run_twice_and_h2_never_runs_again(
     tmp_path: Path, strategy: str, details: dict[str, str]
 ) -> None:
     trials = copied_log(tmp_path)
@@ -457,6 +495,7 @@ def test_a_changed_log_is_refused(tmp_path: Path) -> None:
 
 def test_baselines_must_match_round_1_exactly(tmp_path: Path) -> None:
     inputs, expected = reference_holds(copied_log(tmp_path))
+    assert reference_holds(copied_log(tmp_path / "x", ROUND_1_LINES)) == (inputs, expected)
     assert set(inputs) == {"data", "watchlists", "data_until", "settings"}
     assert expected["BTC"]["total_return"] == pytest.approx(1.425, abs=1e-3)
     assert expected["Each month's watchlist, equal amounts"]["total_return"] < -0.25
@@ -498,9 +537,12 @@ def test_nothing_is_read_if_the_code_plan_or_log_is_wrong(
     good = round2_run.PLAN_COMMIT
 
     def start(
-        code: CodeVersion, plan_commit: str, note_commit: str = round2_run.NOTE_COMMIT
+        code: CodeVersion,
+        plan_commit: str,
+        note_commit: str = round2_run.NOTE_COMMIT,
+        grouping_commit: str = round2_run.GROUPING_COMMIT,
     ) -> None:
-        develop_round_2(None, None, code, plan_commit, note_commit)  # type: ignore[arg-type]
+        develop_round_2(None, None, code, plan_commit, note_commit, grouping_commit)  # type: ignore[arg-type]
 
     with pytest.raises(UncommittedCode):
         start(replace(CODE, uncommitted_changes=True), good)
@@ -508,6 +550,8 @@ def test_nothing_is_read_if_the_code_plan_or_log_is_wrong(
         start(CODE, "0" * 40)
     with pytest.raises(PlanChanged, match="the note"):
         start(CODE, good, "0" * 40)
+    with pytest.raises(PlanChanged, match="grouped matching"):
+        start(CODE, good, round2_run.NOTE_COMMIT, "0" * 40)
     with pytest.raises(AssertionError, match="data was read"):
         start(CODE, good)
     with TrialLog(round2_run.TRIAL_LOG).record(Trial("H1", "x", "none", "r", "s"), {}):
@@ -524,7 +568,7 @@ def test_the_whole_command_on_made_up_history(
 ) -> None:
     """Everything except the database. The real run happens only once.
 
-    H1 and H3 never run, and their signals are never calculated.
+    Only H1 and H3 run, after the complete H2 run, and the H2 report isn't touched.
     """
     source = make_market(days=212, coins=NAMES, seed=3)
     june, july, end = (pd.Timestamp(f"2026-0{m}-01", tz="UTC") for m in (6, 7, 8))
@@ -567,6 +611,7 @@ def test_the_whole_command_on_made_up_history(
         "settings": settings_fingerprint(config.backtest, config.regime),
     }
     trials = copied_log(tmp_path)
+    h2_report = round2_run.H2_REPORT.read_bytes()
     for name, value in {
         "load_history": history,
         "TRIAL_LOG": trials.path,
@@ -582,67 +627,51 @@ def test_the_whole_command_on_made_up_history(
     monkeypatch.setattr(round2.Round2.__init__, "__defaults__", (3,))
     use_every_fold(monkeypatch)
 
-    # H2's results don't depend on whether H1's and H3's signals are calculated.
-    def results(strategies: list) -> list:
-        found = build_dataset(made.candles, made.funding, made.lists, strategies, **start)
-        study = Round2(
-            found, made.lists, config.backtest, TrialLog(tmp_path / f"{len(strategies)}.jsonl"),
-            RunInfo("r", "s", {}), "BTCUSDT", holds["BTC"],
-        )  # fmt: skip
-        return [study.run_rotation(ROTATIONS[name]) for name in round2_run.RUN_NOW]
-
-    original = results(list(SLOW_STRATEGIES.values()))
-    without_signals = results([])
-
     def never(*_: object, **__: object) -> None:
-        raise AssertionError("H1 or H3 was used")
+        raise AssertionError("H2 was run again")
 
-    monkeypatch.setattr(dataset, "find_signals", never)
-    monkeypatch.setattr(round2.Round2, "run_trades", never)
-    real_rotation = round2.Round2.run_rotation
-    ran = []
-
-    def rotation(self, strategy):  # noqa: ANN001, ANN202
-        ran.append(real_rotation(self, strategy))
-        return ran[-1]
-
-    monkeypatch.setattr(round2.Round2, "run_rotation", rotation)
+    monkeypatch.setattr(round2.Round2, "run_rotation", never)
 
     def command() -> Path:
         return develop_round_2(
-            None, config, CODE, round2_run.PLAN_COMMIT, round2_run.NOTE_COMMIT
-        )
+            None, config, CODE, round2_run.PLAN_COMMIT, round2_run.NOTE_COMMIT,
+            round2_run.GROUPING_COMMIT,
+        )  # fmt: skip
 
     path = command()
-    assert [item.name for item in ran] == ["H2a", "H2b"]
-    for other in (original, without_signals):
-        for mine, theirs in zip(ran, other, strict=True):
-            assert mine.results == theirs.results
-            assert mine.checks == theirs.checks
-            assert mine.choices == theirs.choices
-            assert mine.final_scores == theirs.final_scores
-            np.testing.assert_array_equal(mine.main.equity, theirs.main.equity)
-            assert mine.random is not None and theirs.random is not None
-            np.testing.assert_array_equal(mine.random.sharpe, theirs.random.sharpe)
-            np.testing.assert_array_equal(
-                mine.random.before_costs, theirs.random.before_costs
-            )
     text = path.read_text(encoding="utf-8")
-    check_h2_only_text(text)
-    assert "**Rule variants: 176 before round 2, and 184 now.**" in text
-    assert rule_variants(trials) == 184
+    assert text.startswith("# Phase 2, round 2 development report: H1 and H3\n")
+    assert "**Rule variants: 184 before round 2, and 196 now.**" not in text
+    assert "**Rule variants: 176 before round 2, and 196 now.**" in text
+    assert rule_variants(trials) == 196
     assert "They affect these coins: C07." in text
-    entries = [e for e in trials.entries() if e["event"] == "started"][760:]
+    assert text.count("H2a and H2b aren't in this run.") == 1
+    assert round2_run.GROUPING_SHA256 in text
+    assert "### H1 and H3: random entries" in text and "Unmatched groups" in text
+    for wrong in ("| H2a ", "| H2b ", "## H2a", "## H2b", "H2a and H2b need"):
+        assert wrong not in text, wrong
+    entries = [e for e in trials.entries() if e["event"] == "started"][782:]
     assert all(e["details"]["plan"] == round2_run.PLAN_SHA256 for e in entries)
-    assert all(e["details"]["plan_commit"] == round2_run.PLAN_COMMIT for e in entries)
-    assert all(e["details"]["note"] == round2_run.NOTE_SHA256 for e in entries)
-    assert all(e["details"]["note_commit"] == round2_run.NOTE_COMMIT for e in entries)
-    # The baselines come first. Then each H2 strategy has 4 training runs, 4 tests,
-    # the random portfolios and the bootstrap.
+    assert all(e["details"]["grouping"] == round2_run.GROUPING_SHA256 for e in entries)
+    assert all(e["details"]["grouping_commit"] == round2_run.GROUPING_COMMIT for e in entries)
+    assert all("note" not in e["details"] for e in entries)
+    # The baselines come first. Then H1 (8 variants) and H3 (4), each with 5 tests, and
+    # random entries if it had any test trades.
+    finished = {e["run"]: e["result"] for e in trials.entries() if e["event"] == "finished"}
+
+    def runs(name: str, variants: int) -> list[str]:
+        mine = [e for e in entries if e["trial"]["strategy"] == name]
+        main = next(e for e in mine if e["details"]["purpose"] == "round 2 walk-forward test")
+        random = [e for e in mine if e["details"]["purpose"] == "matched random entries"]
+        assert len(random) == (finished[main["run"]]["trades"] > 0)
+        return [name] * (variants + 5 + len(random))
+
     assert [e["trial"]["strategy"] for e in entries] == (
-        ["buy-and-hold"] * 2 + ["H2a"] * 10 + ["H2b"] * 10
+        ["buy-and-hold"] * 2 + runs("H1", 8) + runs("H3", 4)
     )
+    assert any(e["details"]["purpose"] == "matched random entries" for e in entries)
     assert trials.counts().failed == 0
+    assert round2_run.H2_REPORT.read_bytes() == h2_report
     with pytest.raises(AlreadyRun):
         command()
 
@@ -654,7 +683,7 @@ def test_the_whole_command_on_made_up_history(
     expected["BTC"]["costs"] += 1e-9
     with pytest.raises(BaselinesChanged, match="costs"):
         command()
-    assert rule_variants(other) == 176
+    assert rule_variants(other) == 184
     # Different data stops it before anything runs.
     third = tmp_path / "third"
     third.mkdir()
@@ -663,7 +692,7 @@ def test_the_whole_command_on_made_up_history(
     inputs["data"] = "d" * 64
     with pytest.raises(BaselinesChanged, match="don't match round 1"):
         command()
-    assert untouched.counts().runs == 760
+    assert untouched.counts().runs == 782
 
 
 def test_random_runs_match_the_plan() -> None:

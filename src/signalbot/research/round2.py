@@ -272,9 +272,12 @@ class Round2:
                 "p": found.p,
                 "lower_excess": found.lower_excess,
                 "median": float(np.median(found.expectancies)) if found.expectancies else None,
-                "any_regime": found.any_regime,
-                "unmatched": found.unmatched,
-                "fewest_times": found.fewest_times,
+                "groups": found.groups,
+                "largest_group": found.largest_group,
+                "grouped_trades": found.grouped_trades,
+                "any_regime_groups": found.any_regime,
+                "unmatched_groups": found.unmatched,
+                "fewest_shifts": found.fewest_shifts,
                 "highest_slippage": found.highest_slippage,
             }
         return found

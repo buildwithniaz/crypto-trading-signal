@@ -35,6 +35,14 @@ NOT_RUN = (
     "allow for four strategies,** so running only two didn't make them easier.",
 )
 
+H2_EARLIER = (
+    "**H2a and H2b aren't in this run.** They had their one approved run earlier, under the "
+    "H2-only note, and both were rejected. Their report is "
+    "[phase-2-round-2-report.md](phase-2-round-2-report.md). They don't run again. **The pass "
+    "limits still allow for four strategies.** H1 and H3 use the grouped random comparison, "
+    "which passed its calibration on made-up data before this run.",
+)
+
 # --- the result -----------------------------------------------------------------------------
 
 
@@ -66,6 +74,8 @@ def summary(
         ]
     if not trades:
         lines += ["", *NOT_RUN]
+    if not portfolios:
+        lines += ["", *H2_EARLIER]
     rows = []
     for study in studies:
         failed = [check.name for check in study.checks if not check.passed]
@@ -271,33 +281,57 @@ def _trade_training(studies: Sequence[TradeStudy]) -> list[str]:
 
 
 def _matched(studies: Sequence[TradeStudy]) -> list[str]:
-    rows = []
+    rows: list[list[str]] = []
+    groups: list[list[str]] = []
     for study in studies:
         found = study.random
         if found is None:
-            rows.append([study.name, *["-"] * 8])
+            rows.append([study.name, *["-"] * 5])
+            groups.append([study.name, *["-"] * 7])
             continue
         median = float(np.median(found.expectancies)) if found.expectancies else None
         top = float(np.percentile(found.expectancies, 99)) if found.expectancies else None
         rows.append(
             [study.name, _r(study.main.metrics.expectancy_r), _r(median), _r(top),
-             "none" if found.p is None else f"{found.p:.4f}", _r(found.lower_excess),
-             str(found.any_regime), str(found.unmatched), str(found.fewest_times)]
+             "none" if found.p is None else f"{found.p:.4f}", _r(found.lower_excess)]
         )  # fmt: skip
+        groups.append(
+            [study.name, str(found.groups), f"{found.average_group:.2f}",
+             str(found.largest_group), str(found.grouped_trades), str(found.fewest_shifts),
+             str(found.any_regime), str(found.unmatched)]
+        )  # fmt: skip
+    failed = [
+        study.name for study in studies if study.random is not None and study.random.unmatched
+    ]
     return [
         "### H1 and H3: random entries",
         "",
-        "Each trade is compared with random entries in the same coin, fold and direction. "
-        "They also match its regime, size, stop distance and exits. **Every simulation has "
-        "exactly the same number of trades.** If fewer than 30 times were possible, any "
-        "allowed regime was used. If there were still too few, the trade is unmatched and the "
-        "strategy fails. The excess is each trade's R minus the average of its random entries.",
+        "Trades whose signals are less than 24 hours after a group's first signal, in the same "
+        "fold, form a group. **Every trade in a group moves by the same amount of time**, in "
+        "4h steps, so trades that happen together stay together. Each random trade has the "
+        "same coin, fold, direction, regime, size, stop distance and exits as its real trade. "
+        "**Every simulation has exactly the same number of trades.** If fewer than 30 shifts "
+        "were possible, any allowed regime was used for the whole group. If there were still "
+        "too few, the group is unmatched and the strategy fails both tests. The excess is "
+        "each trade's R minus the average of its random trades.",
         "",
         *table(
             ["Strategy", "Strategy", "Random median", "Random 99th percentile", "p",
-             "Excess: 5th bootstrap percentile", "Any regime", "Unmatched",
-             "Fewest possible times"],
+             "Excess: 5th bootstrap percentile"],
             rows,
+        ),
+        *table(
+            ["Strategy", "Groups", "Trades per group", "Largest group",
+             "Trades in groups of two or more", "Fewest possible shifts",
+             "Groups that needed any regime", "Unmatched groups"],
+            groups,
+        ),
+        *(
+            [f"**{' and '.join(failed)} failed both random tests because at least one group "
+             "had fewer than 30 possible shifts, even with any allowed regime.** This isn't "
+             "evidence about the strategy itself.", ""]
+            if failed
+            else []
         ),
     ]  # fmt: skip
 
@@ -414,6 +448,8 @@ def _trade_fills(studies: Sequence[TradeStudy]) -> list[str]:
 def portfolio_sections(
     studies: Sequence[PortfolioStudy], data: Dataset, btc: str, charts: Path
 ) -> list[str]:
+    if not studies:
+        return []
     lines = [
         *_portfolio_costs(studies),
         *_portfolio_training(studies),
@@ -688,6 +724,11 @@ def choices_section(studies: Sequence[Study]) -> list[str]:
         if any(isinstance(study, TradeStudy) for study in studies)
         else ""
     )
+    portfolios = (
+        "H2a and H2b need at least 60 days with positions and a Sharpe ratio above 0. "
+        if any(isinstance(study, PortfolioStudy) for study in studies)
+        else ""
+    )
     rows = []
     for index, name in enumerate(folds):
         chosen = [study.choices[index].chosen for study in studies]
@@ -696,9 +737,8 @@ def choices_section(studies: Sequence[Study]) -> list[str]:
     return [
         "## Chosen variants",
         "",
-        f"To qualify in training, {trades}H2a and H2b need at least 60 days with positions "
-        "and a Sharpe ratio above 0. **The final row wasn't used for any of these test "
-        "results.**",
+        f"To qualify in training, {trades}{portfolios}**The final row wasn't used for any "
+        "of these test results.**",
         "",
         *table(["Test period", *(study.name for study in studies)], rows),
     ]

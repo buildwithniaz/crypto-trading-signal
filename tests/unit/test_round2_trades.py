@@ -1,4 +1,4 @@
-"""Round 2's exits, walk-forward rules and exactly matched random entries."""
+"""Round 2's exits, walk-forward rules and exactly matched random entries, in groups."""
 
 import math
 from collections import Counter
@@ -392,7 +392,9 @@ def test_every_simulation_has_exactly_the_same_trades_even_with_tight_costs(
     assert result.trades == len(trades) >= 5
     assert len(result.expectancies) == 50
     assert result.unmatched == 0
-    assert len(seen) == len(trades) + result.any_regime
+    # Each trade is searched once, and again if its group needed any regime.
+    assert sum(not wide for _, _, wide in seen) == len(trades)
+    assert (sum(wide for _, _, wide in seen) > 0) == (result.any_regime > 0)
     possible = sum(len(found) for _, found, _ in seen)
     everything = sum(
         int((pd.date_range(f.start, min(f.end, END - margin(strategy)), freq="4h",
@@ -420,17 +422,22 @@ def test_random_trades_share_the_real_trades_coin_fold_direction_regime_size_and
         coins[name] = replace(coin, regime=regime, longs_blocked=blocked, signals=signals)
     seen = capture(monkeypatch)
     result, trades = run_matched(Dataset(GRID, coins), number=3)
-    assert result.any_regime == 0
-    assert Counter(id(t) for t, _, _ in seen) == Counter(id(t) for t in trades)
+    # Grouped coins with different regimes can need the wider search, but not every group.
+    assert 0 < result.any_regime < result.groups
+    narrow = [(real, found) for real, found, wide in seen if not wide]
+    assert Counter(id(t) for t, _ in narrow) == Counter(id(t) for t in trades)
     last_entry = END - margin(H1)
-    for real, found, _ in seen:
+    for real, found, wide in seen:
         assert found[real.entry.row].r == real.r
         fold = next(f for f in FOLDS if f.test.start <= real.entry_time < f.test.end)
         for row, other in found.items():
             time = GRID[row]
             assert time.hour % 4 == 0 and time.minute == 0 and time.hour != 12
             assert fold.test.start <= time < min(fold.test.end, last_entry)
-            assert regime[row] == real.entry.context["regime"]
+            if wide:
+                assert regime[row] in {int(r) for r in H1.long_regimes}
+            else:
+                assert regime[row] == real.entry.context["regime"]
             assert other.entry.symbol == real.entry.symbol
             assert other.entry.direction == real.entry.direction
             assert other.entry.equity == real.entry.equity
@@ -459,9 +466,9 @@ def test_too_few_times_widen_the_regime_and_then_fail_without_dropping_trades(
         for name, coin in data.coins.items()
     }  # fmt: skip
     result, trades = run_matched(Dataset(GRID, few), number=7)
-    assert result.any_regime == len(trades)
+    assert result.any_regime == result.groups > 0
     assert (result.unmatched, result.trades) == (0, len(trades))
-    assert result.p is not None and result.fewest_times >= 30
+    assert result.p is not None and result.fewest_shifts >= 30
 
     chaos = {
         name: replace(
@@ -470,9 +477,10 @@ def test_too_few_times_widen_the_regime_and_then_fail_without_dropping_trades(
         for name, coin in few.items()
     }
     result, trades = run_matched(Dataset(GRID, chaos), number=7)
-    assert result.unmatched == result.trades == len(trades) > 0
+    assert result.unmatched == result.groups > 0
+    assert result.trades == len(trades) > 0  # no trade is dropped
     assert (result.p, result.lower_excess, result.expectancies) == (None, None, ())
-    assert result.fewest_times < 30
+    assert result.fewest_shifts < 30
 
 
 def test_a_real_trade_must_match_its_own_random_entry(data: Dataset) -> None:
@@ -518,7 +526,7 @@ def test_a_made_up_edge_is_found() -> None:
 
 
 def test_one_lucky_time_cluster_does_not_pass_the_bootstrap() -> None:
-    """It beats random entries, but all the gains come from one shared move."""
+    """All the gains come from one shared move, so the trades move together."""
     common = np.random.default_rng(8).normal(0, 0.002, len(GRID))
     jump = int(GRID.get_indexer([FOLDS[0].test.start + 10 * DAY])[0])
     common[jump + 1 : jump + 90] += 0.0012
@@ -529,6 +537,7 @@ def test_one_lucky_time_cluster_does_not_pass_the_bootstrap() -> None:
     )
     assert len({t.entry_time for t in trades}) == 1
     assert len(trades) == 3  # the limit in one direction
-    assert result.p is not None and result.p <= 0.01
+    assert (result.groups, result.largest_group, result.grouped_trades) == (1, 3, 3)
+    assert result.p is not None
     # A 28-day block is often left out, so it can't be relied on.
     assert result.lower_excess is None

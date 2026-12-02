@@ -1,43 +1,47 @@
-"""How often do round 2's random and bootstrap tests pass when there's no edge?
+"""How often do round 2's H1 and H3 tests pass when there's no edge, with grouped matching?
 
 It uses only made-up prices. It never connects to a database or reads market data.
+The cases, seeds and stop rule are fixed in
+docs/phase-2-round-2-grouped-matching-draft.md, approved in commit 8800b9f.
 
 Every market's price steps are random and don't depend on earlier ones, so
 nothing can predict them. Coins share a common move, and volatility comes and
 goes, as in real markets. It uses the real folds, engines and tests, with
-fees, slippage and the approved settings.
+fees, slippage and the approved settings. Signals come at random 4h closes:
 
-- `H1` and `H3`: signals at random 4h closes. With `clustered`, two or three
-  coins get the same signal at the same time. With `separate`, each coin has
-  its own times.
-- `H2a` and `H2b`: the real scores and choices, which can't predict anything here.
+- `separate`: each coin has its own times.
+- `clustered`: two or three coins get the same signal at the same time.
+- `nearby`: two or three coins get the same direction, each delayed by 0-5 4h steps.
+- `waves`: three clusters in the same direction, each 24-72 hours after the one before.
 
-Each test trades one fixed variant in every fold, so this doesn't cover
-choosing variants.
+The first two use exactly the same markets and trades as the first calibration
+(`scripts/calibrate_round2_before_grouping.py`), and every market's trades are
+checked against it before the new tests run. Each test trades one fixed variant
+in every fold, so this doesn't cover choosing variants. H2's code is unchanged,
+and its first calibration results stand.
 
-Intended rates, set before running this:
-
-- Random test: 1%. Alone, it's expected to pass more often for trades that happen
-  together, as the plan says. The bootstrap is there to catch that, so for
-  `clustered` the random test's own rate is only shown.
-- Bootstrap: 5%
-- Both together: 1%, in every case
-
-Stop rule: if a rate is above its intended rate by more than luck can explain
-(exact one-sided binomial test, p below 0.05), stop and ask the user before
-using real data. Never change a limit without asking.
+Intended rates: random test 1%, bootstrap 5%, both together 1%, in every case.
+Stop rule: a rate is above its intended rate by more than luck can explain (exact
+one-sided binomial test, p below 0.05), in any case or in H1 and H3 combined for
+any type. It also stops if more than 1% of a case's markets can't be tested.
+Then stop and ask the user before using real data. Never change a limit or seed
+without asking, and don't run it again to get a different result.
 
 Run with: uv run python scripts/calibrate_round2.py --markets 400
 """
 
 import argparse
+import importlib.util
 import json
 import math
+import sys
 import time
-from collections.abc import Callable
+from collections.abc import Callable, Mapping, Sequence
 from concurrent.futures import ProcessPoolExecutor
 from datetime import date
 from functools import partial
+from pathlib import Path
+from typing import Any
 
 import numpy as np
 import pandas as pd
@@ -64,7 +68,14 @@ BTC = "BTC"
 RANDOM_RUNS = 999  # p can be exactly 0.01, so the intended rate is exactly 1%
 H2_RANDOM_RUNS = 99  # slower. p at most 0.01 then also means exactly 1%
 INTENDED = {"random": 0.01, "bootstrap": 0.05, "both": 0.01}
-CASES = ("H1 separate", "H1 clustered", "H3 separate", "H3 clustered", "H2a", "H2b")
+KINDS = ("separate", "clustered", "nearby", "waves")
+OLD_KINDS = ("separate", "clustered")
+CASES = tuple(f"{name} {kind}" for name in ("H1", "H3") for kind in KINDS)
+MAX_UNTESTED = 0.01  # more than this share of a case's markets stops the run
+NEARBY_DELAYS = 5  # 0-5 4h steps
+WAVE_GAPS = (6, 18)  # 24-72 hours, in 4h steps
+WAVE_ROOM = 36  # later closes needed for a wave's start
+OLD_SCRIPT = Path(__file__).with_name("calibrate_round2_before_grouping.py")
 
 
 def price_steps(random: np.random.Generator, coins: int) -> np.ndarray:
@@ -131,8 +142,51 @@ def months(members: tuple[str, ...]) -> dict[date, tuple[str, ...]]:
     return {month.date(): members for month in found}
 
 
-def trade_case(name: str, clustered: bool, seed: int) -> tuple[bool, bool, int] | None:
-    random = np.random.default_rng([seed, 1, name == "H3", clustered])
+def trade_signals(
+    random: np.random.Generator, kind: str, name: str, closes: np.ndarray, coins: Sequence[str]
+) -> dict[str, dict[int, int]]:
+    """Each coin's signal rows and directions. A later signal replaces an earlier one."""
+    wanted: dict[str, dict[int, int]] = {coin: {} for coin in coins}
+    events = 90 if name == "H1" else 60
+    if kind == "clustered":
+        for row in random.choice(closes, events, replace=False):
+            direction = int(random.choice([LONG, SHORT]))
+            for coin in random.choice(coins, int(random.integers(2, 4)), replace=False):
+                wanted[str(coin)][int(row)] = direction
+    elif kind == "separate":
+        for row in random.choice(closes, 2 * events, replace=False):
+            wanted[str(random.choice(coins))][int(row)] = int(random.choice([LONG, SHORT]))
+    elif kind == "nearby":
+        for row in random.choice(closes[:-NEARBY_DELAYS], events, replace=False):
+            first = int(np.searchsorted(closes, row))
+            direction = int(random.choice([LONG, SHORT]))
+            chosen = random.choice(coins, int(random.integers(2, 4)), replace=False)
+            delays = random.integers(0, NEARBY_DELAYS + 1, size=len(chosen))
+            for coin, delay in zip(chosen, delays, strict=True):
+                wanted[str(coin)][int(closes[first + delay])] = direction
+    elif kind == "waves":
+        for row in random.choice(closes[:-WAVE_ROOM], events // 3, replace=False):
+            first = int(np.searchsorted(closes, row))
+            direction = int(random.choice([LONG, SHORT]))
+            gaps = random.integers(WAVE_GAPS[0], WAVE_GAPS[1] + 1, size=2)
+            for position in (first, first + int(gaps[0]), first + int(gaps.sum())):
+                for coin in random.choice(coins, int(random.integers(2, 4)), replace=False):
+                    wanted[str(coin)][int(closes[position])] = direction
+    else:
+        raise ValueError(f"unknown kind: {kind}")
+    return wanted
+
+
+def market_random(name: str, kind: str, seed: int) -> np.random.Generator:
+    """The old cases keep the first calibration's seeds. The new ones get their own."""
+    if kind in OLD_KINDS:
+        return np.random.default_rng([seed, 1, name == "H3", kind == "clustered"])
+    return np.random.default_rng([seed, 3, int(name == "H3"), KINDS.index(kind) - 2])
+
+
+def make_trades(name: str, kind: str, seed: int) -> dict[str, Any]:
+    """The made-up markets, signals and the strategy's real trades."""
+    random = market_random(name, kind, seed)
     strategy = SLOW_STRATEGIES[name]
     # H1's longest hold, and H3's usual 3 ATR stop.
     variant = strategy.variants[2 if name == "H1" else 0]
@@ -142,16 +196,7 @@ def trade_case(name: str, clustered: bool, seed: int) -> tuple[bool, bool, int] 
     closes = np.flatnonzero(
         np.asarray((TIMES.hour % 4 == 0) & (TIMES.minute == 0) & (TIMES >= FOLDS[0].test.start))
     )
-    wanted: dict[str, dict[int, int]] = {coin: {} for coin in coins}
-    events = 90 if name == "H1" else 60
-    if clustered:
-        for row in random.choice(closes, events, replace=False):
-            direction = int(random.choice([LONG, SHORT]))
-            for coin in random.choice(coins, int(random.integers(2, 4)), replace=False):
-                wanted[str(coin)][int(row)] = direction
-    else:
-        for row in random.choice(closes, 2 * events, replace=False):
-            wanted[str(random.choice(coins))][int(row)] = int(random.choice([LONG, SHORT]))
+    wanted = trade_signals(random, kind, name, closes, coins)
     data_coins = {}
     for coin, (market, atr) in made.items():
         rows = np.array(sorted(wanted[coin]), dtype=int)
@@ -169,14 +214,60 @@ def trade_case(name: str, clustered: bool, seed: int) -> tuple[bool, bool, int] 
     last_entry = FOLDS[-1].test.end - slow_walkforward.margin(strategy)
     signals = slow_walkforward.chosen_signals(data, strategy, allowed, choices, last_entry)
     trades = slow_walkforward.run_test(data, strategy, signals, FOLDS, CONFIG).trades
+    return {
+        "data": data, "strategy": strategy, "variant": variant, "allowed": allowed,
+        "last_entry": last_entry, "trades": tuple(trades),
+    }  # fmt: skip
+
+
+class _Captured(Exception):
+    pass
+
+
+def old_trades(name: str, kind: str, seed: int) -> tuple:
+    """The first calibration's trades for this market, from its unchanged script."""
+    old = sys.modules.get("calibrate_before_grouping")
+    if old is None:
+        spec = importlib.util.spec_from_file_location("calibrate_before_grouping", OLD_SCRIPT)
+        old = importlib.util.module_from_spec(spec)  # type: ignore[arg-type]
+        sys.modules["calibrate_before_grouping"] = old
+        spec.loader.exec_module(old)  # type: ignore[union-attr]
+    found: dict[str, tuple] = {}
+
+    def capture(data, strategy, trades, *_, **__):  # noqa: ANN001, ANN002, ANN003, ANN202
+        found["trades"] = tuple(trades)
+        raise _Captured
+
+    old.matched_entries = capture
+    try:
+        old.trade_case(name, kind == "clustered", seed)
+    except _Captured:
+        pass
+    return found["trades"]
+
+
+def trade_case(name: str, kind: str, seed: int) -> dict[str, Any] | None:
+    made = make_trades(name, kind, seed)
+    trades = made["trades"]
+    if kind in OLD_KINDS and repr(old_trades(name, kind, seed)) != repr(trades):
+        raise RuntimeError(f"{name} {kind}, market {seed}: the trades changed")
+    variant = made["variant"]
     result = matched_entries(
-        data, strategy, trades, {fold.name: variant for fold in FOLDS}, allowed, FOLDS,
-        last_entry, CONFIG, runs=RANDOM_RUNS, seed=seed,
+        made["data"], made["strategy"], trades, {fold.name: variant for fold in FOLDS},
+        made["allowed"], FOLDS, made["last_entry"], CONFIG, runs=RANDOM_RUNS, seed=seed,
     )  # fmt: skip
     if result.p is None:
         return None
     lower = result.lower_excess
-    return result.p <= 0.01, lower is not None and lower > 0, len(trades)
+    return {
+        "random": result.p <= 0.01,
+        "bootstrap": lower is not None and lower > 0,
+        "trades": len(trades),
+        "groups": result.groups,
+        "largest": result.largest_group,
+        "grouped": result.grouped_trades,
+        "wider": result.any_regime,
+    }
 
 
 def rotation_case(name: str, seed: int) -> tuple[bool, bool, int] | None:
@@ -208,13 +299,6 @@ def rotation_case(name: str, seed: int) -> tuple[bool, bool, int] | None:
     return passed, lower is not None and lower > 0, int(test.daily.active.sum())
 
 
-def case_function(case: str) -> Callable[[int], tuple[bool, bool, int] | None]:
-    if case.startswith("H2"):
-        return partial(rotation_case, case)
-    name, kind = case.split()
-    return partial(trade_case, name, kind == "clustered")
-
-
 def chance_of_at_least(passes: int, markets: int, rate: float) -> float:
     """The chance of this many passes or more, if the true rate is the intended one."""
     below = sum(
@@ -224,48 +308,107 @@ def chance_of_at_least(passes: int, markets: int, rate: float) -> float:
     return max(0.0, 1 - below)
 
 
+def case_function(case: str) -> Callable[[int], Any]:
+    if case.startswith("H2"):
+        return partial(rotation_case, case)
+    name, kind = case.split()
+    return partial(trade_case, name, kind)
+
+
+def stop_limit(markets: int, rate: float) -> int:
+    """The fewest passes that are more than luck can explain."""
+    return next(k for k in range(markets + 1) if chance_of_at_least(k, markets, rate) < 0.05)
+
+
+def summarise(case: str, markets: int, results: Sequence[Mapping[str, Any] | None]) -> dict:
+    """One case's passes. A market that can't be tested counts as not passing."""
+    found = [result for result in results if result is not None]
+    report: dict[str, Any] = {
+        "case": case,
+        "markets": markets,
+        "not tested": markets - len(found),
+        "untested limit": int(markets * MAX_UNTESTED) + 1,
+    }
+    report["untested too high"] = report["not tested"] >= report["untested limit"]
+    for key in ("trades", "groups", "largest", "grouped", "wider"):
+        values = [result[key] for result in found]
+        report[f"average {key}"] = round(sum(values) / max(len(values), 1), 2)
+    passes = {
+        "random": sum(r["random"] for r in found),
+        "bootstrap": sum(r["bootstrap"] for r in found),
+        "both": sum(r["random"] and r["bootstrap"] for r in found),
+    }
+    for test, count in passes.items():
+        report[test] = check(count, markets, INTENDED[test])
+    return report
+
+
+def check(passes: int, markets: int, rate: float) -> dict[str, Any]:
+    chance = chance_of_at_least(passes, markets, rate)
+    return {
+        "passes": passes,
+        "rate": round(passes / markets, 4),
+        "intended": rate,
+        "stop at": stop_limit(markets, rate),
+        "chance": round(chance, 4),
+        "too high": chance < 0.05,
+    }
+
+
+def combined(reports: Mapping[str, Mapping[str, Any]]) -> list[dict[str, Any]]:
+    """H1 and H3 together, for each type that has both."""
+    found = []
+    for kind in KINDS:
+        pair = [reports.get(f"{name} {kind}") for name in ("H1", "H3")]
+        if None in pair:
+            continue
+        markets = sum(report["markets"] for report in pair)  # type: ignore[index]
+        found.append(
+            {
+                "combined": f"H1 + H3 {kind}",
+                "markets": markets,
+                **{
+                    test: check(
+                        sum(r[test]["passes"] for r in pair), markets, INTENDED[test]  # type: ignore[index]
+                    )
+                    for test in INTENDED
+                },
+            }
+        )
+    return found
+
+
+def verdict(reports: Mapping[str, Mapping[str, Any]], pairs: Sequence[Mapping[str, Any]]) -> str:
+    stop = any(
+        report["untested too high"] or any(report[test]["too high"] for test in INTENDED)
+        for report in reports.values()
+    ) or any(pair[test]["too high"] for pair in pairs for test in INTENDED)
+    if stop:
+        return "STOP: a limit was reached, so ask the user."
+    if set(reports) != set(CASES) or len(pairs) != len(KINDS):
+        return "INCOMPLETE: not every case ran, so this isn't a pass."
+    return "No limit was reached."
+
+
 def main() -> None:
     parser = argparse.ArgumentParser(description=__doc__.splitlines()[0])
     parser.add_argument("--markets", type=int, default=400, help="for each case")
-    parser.add_argument("--workers", type=int, default=7)
+    parser.add_argument("--workers", type=int, default=6)
     parser.add_argument("--cases", nargs="+", choices=CASES, default=CASES)
     args = parser.parse_args()
-    stop = False
+    reports: dict[str, dict[str, Any]] = {}
     with ProcessPoolExecutor(args.workers) as pool:
         for case in args.cases:
             began = time.monotonic()
             results = list(pool.map(case_function(case), range(args.markets)))
-            found = [result for result in results if result is not None]
-            # A market that can't be tested counts as not passing.
-            counts = {
-                "random": sum(random for random, _, _ in found),
-                "bootstrap": sum(bootstrap for _, bootstrap, _ in found),
-                "both": sum(random and bootstrap for random, bootstrap, _ in found),
-            }
-            report: dict[str, object] = {
-                "case": case,
-                "markets": args.markets,
-                "not tested": args.markets - len(found),
-                "average trades or active days": round(
-                    sum(size for _, _, size in found) / max(len(found), 1), 1
-                ),
-                "minutes": round((time.monotonic() - began) / 60, 1),
-            }
-            for test, passes in counts.items():
-                chance = chance_of_at_least(passes, args.markets, INTENDED[test])
-                only_shown = test == "random" and "clustered" in case
-                too_high = chance < 0.05 and not only_shown
-                stop |= too_high
-                report[test] = {
-                    "passes": passes,
-                    "rate": round(passes / args.markets, 4),
-                    "intended": INTENDED[test],
-                    "chance": round(chance, 4),
-                    "too high": too_high,
-                    **({"only shown": True} if only_shown else {}),
-                }
+            report = summarise(case, args.markets, results)
+            report["minutes"] = round((time.monotonic() - began) / 60, 1)
+            reports[case] = report
             print(json.dumps(report), flush=True)
-    print("STOP: a rate is too high, so ask the user." if stop else "No rate is too high.")
+    pairs = combined(reports)
+    for pair in pairs:
+        print(json.dumps(pair), flush=True)
+    print(verdict(reports, pairs), flush=True)
 
 
 if __name__ == "__main__":
