@@ -1,7 +1,34 @@
 # Telegram bot
 
-**Status (1 December 2026):** steps 1-6 are built. **The bot has never been run.**
-Migration 0008 and the bot's database login haven't been applied, and scanning is off.
+**Status (2 December 2026):** steps 1-8 are done. **The bot has never been run**, and
+scanning is off. Steps 9-10 are next.
+
+- **Step 7 (1 December):** all 1,544 tests passed, including 66 for the bot's tables,
+  login and lock on a temporary database. The 3 live exchange tests weren't run. The
+  research code's fingerprint still matches `main`.
+- **Step 8 (2 December, 19:24-19:31 Bangladesh time):** the PC had shut down
+  unexpectedly the day before, but the database had already been shut down cleanly, at
+  17:57 on 1 December. It started with no errors or recovery, at version 0007, and with
+  no `bot` schema or user. Then:
+  - **Backup:** `D:\crypto-backups\crypto_signals_2026-12-02_132431Z.dump`
+    (204,058,129 bytes, SHA-256 `ed2d3915…5495a`). `scripts/backup_database.ps1` restored
+    it into a temporary container with no network. **All 18 tables' row counts matched**
+    the live database, which didn't change during the backup. A copy and its `.sha256`
+    are in `G:\My Drive\Crypto Trading Bot Backups`, with the same hash. The hash was
+    checked on the PC's copy, before Google Drive finished uploading it.
+  - **Migration 0008** was applied, and `scripts/create_bot_user.py` created
+    `signalbot_bot`. Its password is only in this worktree's `.env`. The database now
+    has the `bot` schema with 5 empty tables, and that user. Its version, size, users
+    and schemas were checked afterwards: nothing else changed. The row counts weren't
+    compared again, because the backup script doesn't save them.
+  - **Permissions:** the bot's login can't read open interest values, delete messages
+    or change candles. The MCP and research logins can't use the `bot` schema.
+- **Until this branch is merged,** don't run Alembic against this database from the
+  research folder, because that folder doesn't have migration 0008.
+- **To undo before the bot is used:** `uv run alembic downgrade 0007` in this worktree,
+  then remove `signalbot_bot` with `DROP OWNED BY` and `DROP ROLE`. Ask the user first.
+  Once the bot has been used, this would delete its message log, so make a new backup
+  first.
 
 The bot sends test signals and a daily market summary to one person. It never places
 orders. **No strategy has passed testing, so every signal is a test.**
@@ -84,7 +111,7 @@ add a note, and does nothing yet.
 
 ## Before it's used
 
-**Wait until the user says the research run has finished.** Then:
+Steps 1 and 2 below are done (see Status).
 
 1. Run every test, including the archive downloaders (`httpx` moved to 0.28) and new
    tests of the bot's login on a test database. Confirm the research code's fingerprint
