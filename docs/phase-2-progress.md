@@ -568,10 +568,18 @@ didn't borrow, but not funding. The bug is now fixed (see the next section).
 [phase-2-round-2-plan.md](phase-2-round-2-plan.md).** Don't change its rules. Publishing
 is paused, so don't push.
 
-**STOPPED for the user's review (1 December 2026).** H2a and H2b had their **one**
-approved real-data run, under the [H2-only note](phase-2-round-2-h2-run-note.md). **Both
-were rejected** (see the [report](phase-2-round-2-report.md) and the results below).
-**Don't run them again or change their rules or limits because of these results.**
+**H2 is finished:** the user accepted both rejections on 2 December 2026. H2a and H2b
+had their **one** real-data run, under the [H2-only note](phase-2-round-2-h2-run-note.md)
+(see the [report](phase-2-round-2-report.md) and the results below). **Don't run them
+again or change their rules or limits.**
+
+**Now (2 December 2026): the grouped H1/H3 calibration, on made-up data only.** The code
+was built as approved in `8800b9f` and frozen in `f5757f6`. The eight cases run **once**.
+**If any limit is reached, or the run doesn't finish, stop and ask the user.** A real-data
+run of H1 and H3 needs the user's approval, even if the calibration passes. **Don't run
+Alembic from this folder:** migration 0008 (bot schema) was applied from the Telegram
+worktree. The integration tests run Alembic on a temporary database, so they need the
+user's OK.
 
 **H1 and H3 are on hold.** The calibration reached H3's stop limit, and H1 uses the same
 random test. The four decisions in the
@@ -594,7 +602,7 @@ passes.**
 | 4a. Calibration script, with its stop rule set before running it | Done (`11a86b5`) |
 | 4b. Pass rules, log, command, report and full made-up run | Done (`4af9dcc`, `0057c8c`) |
 | 4c. Calibration | **Finished: STOP.** H3 clustered reached its limit |
-| 4d. Grouped random comparison (H1 and H3) | **Decisions approved** (`8800b9f`). Not built: it waits until after the H2 review |
+| 4d. Grouped random comparison (H1 and H3) | **Built and frozen** (`f5757f6`), as approved in `8800b9f`. Round 2 tests: 128 passed. **Calibration running** |
 | 4e. H2-only note and code | Done. The note was committed by itself first (`dde7cd9`) |
 | 5. Review, full tests and final code (H2 only) | Done: **1,380 passed and none were skipped** (3 opt-in live tests not run). Everything the calibration loads matches `0057c8c` |
 | 6. One real run of H2a and H2b, then **STOP for the user's review** | **Done (`d7d5fbf`): both rejected.** Waiting for review. The trial count went from 176 to 184 |
@@ -694,6 +702,31 @@ come from commit `ea7074e`, which has the final code from `a82e861` plus progres
   endings were changed. Every entry stayed the same, and **Git shows 44 new lines and no
   changed lines**. The original file is saved, unchanged, as
   `logs/phase-2-trials-after-h2-run-original-bytes.jsonl` (not in Git).
+
+**Grouped matching: how it was built (2 December 2026)**
+
+- **`research/matched.py`:** trades form groups: any trade whose signal is less than 24
+  hours after a group's first signal, in the same fold. Each group draws one shift, in 4h
+  steps, and every trade in it moves by that shift. With fewer than 30 shifts, the whole
+  group uses any permitted regime. If it still has fewer than 30, the strategy fails both
+  tests. A shift of 0 must reproduce every real trade exactly. Each trade's possible
+  times use exactly the same code as before.
+- **Checks against the old method:** exact copies of the old matching and calibration code
+  are saved as `tests/unit/matched_before_grouping.py` and
+  `scripts/calibrate_round2_before_grouping.py`, and their hashes are checked. With groups
+  of one, results match the old method exactly. During the calibration, each old market's
+  trades are checked against the old script before any new test runs.
+- **Calibration script:** it runs eight H1/H3 cases, with the seeds, stop limits,
+  combined checks and untested-market limit approved in `8800b9f`. H2's code is unchanged,
+  and the first calibration's H2 results still count.
+- **Command:** `develop-round-2` now runs only H1 and H3. Before it starts, it needs the
+  complete H2 run in the log, 184 rule variants and no other round 2 runs. It checks the
+  plan, the H2-only note and the grouped matching document. The report goes to
+  `phase-2-round-2-h1-h3-report.md`, so the H2 report isn't replaced. **It still needs
+  the user's approval to run.**
+- **Bugs found by the tests before freezing:** the report would have said "184 before
+  round 2" instead of 176, and an H1/H3 report would have had empty H2 sections. Both
+  were fixed before the code was frozen.
 
 **Details the plan left open for H2**, decided before seeing any returns:
 - Order sizes use the decision row's close. Fills use the next open.
