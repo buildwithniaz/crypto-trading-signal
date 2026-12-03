@@ -1,8 +1,15 @@
 # Telegram bot
 
 **Status (3 December 2026): live observation is built, but hasn't started.** The bot
-has never been run, scanning and Claude's review are off, and migration 0009 isn't
-applied. The rules are in [live-observation-plan.md](live-observation-plan.md) and
+has never been run, and scanning and Claude's review are off.
+
+- **Migration 0009 was applied at 23:00 Dhaka time.** First, a verified backup was
+  made: `D:\crypto-backups\crypto_signals_2026-12-03_165800Z.dump` (204,111,743 bytes,
+  SHA-256 `b93ff5fc…9051e9`). A full restore matched all 23 tables' row counts. The
+  copy in `G:\My Drive\Crypto Trading Bot Backups` has the same hash. Then
+  `create_bot_user.py` ran again and kept the same password. Afterwards, only the
+  version changed. The 8 bot tables are empty, the bot's login can only add reviews and
+  scan records, and the MCP and research logins can't use the `bot` schema. The rules are in [live-observation-plan.md](live-observation-plan.md) and
 [live-observation-details.md](live-observation-details.md).
 
 - **Strategies:** H3, H3-fast and T6 send only "🔭 LIVE SIGNAL — OBSERVE ONLY" signals.
@@ -11,8 +18,7 @@ applied. The rules are in [live-observation-plan.md](live-observation-plan.md) a
   fingerprint (`00ef2dcc5b77`) matches the H1/H3 report.
 - **Tests (3 December):** all 1,845 passed (the 3 live exchange tests weren't run).
 - **Before observation starts, ask the user about each of these:**
-  1. A verified backup, then migration 0009 and running `create_bot_user.py` again,
-     because the bot's login needs the new tables.
+  1. ~~A verified backup, then migration 0009~~ Done on 3 December.
   2. The user signs in with `claude auth login` (Pro), then one real test review.
   3. Updating the collector, a real scan's time and memory, and starting observation.
 
