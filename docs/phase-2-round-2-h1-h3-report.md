@@ -225,6 +225,25 @@ Averages can hide a bad fill, so this shows the extremes. 50% is the safety limi
 
 > **The 95% ranges for H1 and H3 resample whole weeks, as in round 1.** They aren't the bootstrap used in the pass rules.
 
+## How clustered were the real signals?
+
+> **Added after the run, at the user's request, to help interpret it. It changes no result, rule or limit.** It describes the walk-forward test trades saved by the run (`phase-2-round-2-h1-h3-trades.csv`), and the same measures for made-up trades from the calibration (the first 40 of its 400 markets per case, made exactly as in the calibration). It was made by `scripts/describe_round2_clustering.py`.
+
+"Near" means another coin's trade signalled less than 1 or 3 days before or after. Groups are the random comparison's 24-hour groups. The calibration's waves cases were the closest to their limits, so **if the real trades look more like waves than the made-up ones, the random test may have passed by luck more often than 1%.** Comparing these shares with the made-up cases is rough: made-up markets have only six coins and fixed signal counts, and real trades also depend on portfolio limits.
+
+| Trades | Count | Near: 1 day | Near: 3 days | Same direction: 3 days | In groups of 2+ | Average group |
+|---|---|---|---|---|---|---|
+| **H1, real** | 262 | 80% | 93% | 89% | 78% | 1.94 |
+| **H3, real** | 322 | 60% | 93% | 81% | 58% | 1.48 |
+| H1 separate (made-up average) | 169 | 21% | 53% | 31% | 20% | 1.12 |
+| H1 clustered (made-up average) | 202 | 98% | 100% | 99% | 98% | 2.45 |
+| H1 nearby (made-up average) | 202 | 98% | 100% | 98% | 97% | 2.41 |
+| H1 waves (made-up average) | 156 | 88% | 100% | 100% | 88% | 2.06 |
+| H3 separate (made-up average) | 113 | 14% | 40% | 22% | 14% | 1.07 |
+| H3 clustered (made-up average) | 135 | 98% | 99% | 98% | 98% | 2.42 |
+| H3 nearby (made-up average) | 136 | 98% | 99% | 98% | 97% | 2.41 |
+| H3 waves (made-up average) | 103 | 88% | 99% | 99% | 88% | 2.06 |
+
 ## Data sources
 
 | Data | Source | First | Last |
