@@ -117,7 +117,10 @@ async def test_every_strategy_and_variant_is_sent_with_the_label() -> None:
             assert len(setup.texts) == 1
             assert has_label(setup.texts[0])
             assert "REJECTED" in setup.texts[0]
-    assert set(DEVELOPMENT_RESULTS) == set(STRATEGIES)
+    live = {"H3", "H3-fast", "T6"}
+    assert set(DEVELOPMENT_RESULTS) == set(STRATEGIES) | live
+    assert DEVELOPMENT_RESULTS["H3"] == "REJECTED (-0.022R)"
+    assert DEVELOPMENT_RESULTS["H3-fast"] == DEVELOPMENT_RESULTS["T6"] == "NOT TESTED"
 
 
 async def test_a_sent_signal_is_complete_and_waits_for_entry() -> None:
@@ -208,12 +211,25 @@ async def test_limits_match_the_backtest_and_use_the_highest_volume_first() -> N
     assert len(setup.store.active()) == 5
 
 
-async def test_one_active_signal_per_coin() -> None:
+async def test_one_active_signal_per_coin_for_each_strategy() -> None:
+    """Each strategy has its own limits, so another strategy can use the same coin."""
     setup = Setup()
-    second = candidate(strategy="C-1h", variant="same-bar-1.5R")
-    assert await setup.publish(candidate(), second) == 1
+    other = candidate(strategy="C-1h", variant="same-bar-1.5R")
+    assert await setup.publish(candidate(), other) == 2
+    later = replace(candidate(), decision_time=T0 + 15 * MINUTE)
+    setup.clock.time = T0 + 16 * MINUTE
+    assert await setup.publisher.publish(ScanResult(later.decision_time, [later])) == 0
     reasons = [item.reason for item in setup.store.signals([Status.SKIPPED])]
     assert reasons == ["there's already an active signal for this coin"]
+
+
+async def test_each_strategy_has_its_own_limits() -> None:
+    setup = Setup()
+    names = [f"{name}/USDT:USDT" for name in ("AAA", "BBB", "CCC")]
+    assert await setup.publish(*(candidate(name) for name in names)) == 3
+    others = [candidate(name, strategy="C-1h", variant="same-bar-1.5R") for name in names]
+    assert await setup.publish(*others) == 3
+    assert len(setup.store.active()) == 6
 
 
 async def test_unclear_delivery_frees_the_coin_and_sends_nothing_twice() -> None:

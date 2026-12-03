@@ -6,7 +6,7 @@ really one bet on BTC. Any signal that's left out is saved with the reason.
 
 import logging
 from collections.abc import Callable
-from dataclasses import replace
+from dataclasses import dataclass, replace
 from datetime import datetime, timedelta
 
 from signalbot.backtest.costs import slippage
@@ -22,8 +22,9 @@ from signalbot.bot.templates import signal_message
 from signalbot.bot.tracker import Tracker
 from signalbot.config import AppConfig, BacktestConfig
 from signalbot.regime.classifier import Regime
+from signalbot.scanner.live_strategies import TREND_STRATEGIES
 from signalbot.scanner.scan import Candidate, ScanResult
-from signalbot.setups.base import MAX_STOP_ATR, MIN_STOP_ATR
+from signalbot.setups.base import MAX_STOP_ATR, MIN_STOP_ATR, STOP_TOLERANCE_ATR
 
 log = logging.getLogger(__name__)
 
@@ -37,12 +38,47 @@ DEVELOPMENT_RESULTS = {
     "B-1h": "REJECTED (-0.096R)",
     "C-30m": "REJECTED (no trades)",
     "C-1h": "REJECTED (no trades)",
+    "H3": "REJECTED (-0.022R)",
+    "H3-fast": "NOT TESTED",
+    "T6": "NOT TESTED",
 }
 DESCRIPTIONS = {
     "A": "Pullback in a trend",
     "B": "Breakout from a range",
     "C": "Sweep of a swing level",
+    "H3": "4h channel breakout",
+    "T6": "6h trend",
 }
+
+
+@dataclass(frozen=True)
+class PlanRules:
+    """How a strategy's stop works, and whether the backtest's limits apply."""
+
+    min_stop_atr: float = MIN_STOP_ATR
+    max_stop_atr: float = MAX_STOP_ATR
+    trail_atr: float | None = None
+    trail_every: timedelta | None = None
+    trail_from_signal: bool = True
+    stop_from_entry_atr: float | None = None
+    # T6 limits itself with its picks, so the backtest's limits don't apply.
+    limited: bool = True
+
+
+def _trend_rules() -> dict[str, PlanRules]:
+    """H3's stop must be within 0.5 ATR of its planned distance, as in round 2."""
+    return {
+        name: PlanRules(
+            min_stop_atr=item.stop_atr - STOP_TOLERANCE_ATR,
+            max_stop_atr=item.stop_atr + STOP_TOLERANCE_ATR,
+            trail_atr=item.stop_atr,
+            trail_every=item.trail_every,
+        )
+        for name, item in TREND_STRATEGIES.items()
+    }
+
+
+RULES: dict[str, PlanRules] = _trend_rules()
 
 
 def order_value(config: BacktestConfig, candidate: Candidate, volume: float) -> float:
@@ -64,6 +100,7 @@ def make_plan(config: BacktestConfig, candidate: Candidate) -> Plan | str:
     value = order_value(config, candidate, candidate.past_volume)
     if value < config.min_order_value:
         return "its order would be too small"
+    rules = RULES.get(candidate.strategy, PlanRules())
     plan = Plan(
         direction=1 if candidate.direction == "long" else -1,
         price=candidate.price,
@@ -71,8 +108,12 @@ def make_plan(config: BacktestConfig, candidate: Candidate) -> Plan | str:
         target_r=candidate.target_r,
         time_limit=candidate.time_limit,
         atr=candidate.atr,
-        min_stop_atr=MIN_STOP_ATR,
-        max_stop_atr=MAX_STOP_ATR,
+        min_stop_atr=rules.min_stop_atr,
+        max_stop_atr=rules.max_stop_atr,
+        trail_atr=rules.trail_atr,
+        trail_every=rules.trail_every,
+        trail_from_signal=rules.trail_from_signal,
+        stop_from_entry_atr=rules.stop_from_entry_atr,
         max_cost_r=config.max_cost_r,
         expected_slippage=slippage(
             config, candidate.past_atr, candidate.past_volume, value
@@ -165,7 +206,10 @@ class Publisher:
         signal = make_signal(candidate, valid, window, labelled)
         if valid is None:
             return self._skip(signal, str(plan))
-        if why := self._over_limit(signal.subject, valid.direction):
+        limited = RULES.get(candidate.strategy, PlanRules()).limited
+        if limited and (
+            why := self._over_limit(signal.setup.strategy, signal.subject, valid.direction)
+        ):
             return self._skip(signal, why)
 
         try:
@@ -203,11 +247,14 @@ class Publisher:
             or too_late
         )
 
-    def _over_limit(self, symbol: str, direction: int) -> str | None:
-        """Waiting signals count too, because they could all be entered."""
+    def _over_limit(self, strategy: str, symbol: str, direction: int) -> str | None:
+        """Each strategy has its own limits. Waiting signals count too."""
         limits = self._config.backtest
         active = [
-            item for item in self._store.active() if item.signal.setup.kind == single.KIND
+            item
+            for item in self._store.active()
+            if item.signal.setup.kind == single.KIND
+            and item.signal.setup.strategy == strategy
         ]
         if any(item.signal.subject == symbol for item in active):
             return "there's already an active signal for this coin"

@@ -41,7 +41,7 @@ class Candidate:
     direction: str
     price: float  # the signal bar's close, not an entry price
     stop: float
-    target_r: float
+    target_r: float | None  # None means no target
     regime: int
     decision_time: datetime
     candles_until: datetime
@@ -52,7 +52,7 @@ class Candidate:
     oi_until: datetime | None
     oi_source: str | None
     timeframe: str
-    time_limit: timedelta
+    time_limit: timedelta | None  # None means no time limit
     atr: float  # the one the stop distance is checked against
     # For estimating slippage, as in the backtester. None if unknown.
     past_atr: float | None  # 15m ATR / close
