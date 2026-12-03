@@ -14,7 +14,7 @@ from typing import Any
 
 from sqlalchemy import Engine
 from telegram import Update
-from telegram.error import TelegramError
+from telegram.error import BadRequest, Forbidden, InvalidToken, NetworkError, TelegramError
 from telegram.ext import Application
 
 from signalbot.bot.commands import Commands, add_handlers
@@ -34,6 +34,7 @@ from signalbot.config import AppConfig, TelegramSettings
 from signalbot.db.session import LockLost
 from signalbot.exchange.client import PublicExchange
 from signalbot.scanner.scan import ScanResult
+from signalbot.stopping import CHECK_SECONDS, requested
 from signalbot.timeutils import TIMEFRAMES, floor_time
 
 log = logging.getLogger(__name__)
@@ -47,6 +48,47 @@ CANDLE_WAIT = timedelta(minutes=2)
 LATEST_START = timedelta(seconds=150)
 SCAN_CHECK_SECONDS = 5
 MAX_CLOCK_AGE = timedelta(minutes=5)
+# Telegram can be briefly unreachable when the PC starts. About 30 minutes in all.
+STARTUP_ATTEMPTS = 35
+STARTUP_DELAYS = (5.0, 10.0, 20.0, 40.0)
+MAX_STARTUP_DELAY = 60.0
+# The longest a stop waits for a message that's being sent.
+MAX_STOP_WAIT = 60.0
+
+
+async def connect_with_retry(
+    connect: Callable[[], Awaitable[None]],
+    sleep: Callable[[float], Awaitable[None]] = asyncio.sleep,
+    attempts: int = STARTUP_ATTEMPTS,
+) -> None:
+    """Retry network failures. A refused token or request still fails at once."""
+    for attempt in range(1, attempts + 1):
+        try:
+            await connect()
+            return
+        except (InvalidToken, Forbidden, BadRequest):
+            raise
+        except NetworkError as error:
+            if attempt == attempts:
+                raise
+            delay = STARTUP_DELAYS[attempt - 1] if attempt <= len(STARTUP_DELAYS) else MAX_STARTUP_DELAY
+            log.warning("can't reach Telegram yet (%s); trying again in %.0fs",
+                        type(error).__name__, delay)
+            await sleep(delay)
+
+
+async def wait_for_stop(
+    busy: Callable[[], bool],
+    sleep: Callable[[float], Awaitable[None]] = asyncio.sleep,
+) -> None:
+    """Returns once a stop is requested and no message is being sent."""
+    while not requested("bot"):
+        await sleep(CHECK_SECONDS)
+    log.info("stop requested; finishing any message being sent")
+    waited = 0.0
+    while busy() and waited < MAX_STOP_WAIT:
+        await sleep(0.5)
+        waited += 0.5
 
 
 class ExchangeClock:
@@ -177,6 +219,23 @@ async def repeat(
         await asyncio.sleep(seconds)
 
 
+async def run_until_stopped(
+    work: list[Awaitable[None]], stop: Awaitable[None]
+) -> None:
+    """Run until a stop is requested. An error such as losing the lock is raised."""
+    tasks = [asyncio.ensure_future(item) for item in work]
+    stopper = asyncio.ensure_future(stop)
+    try:
+        done, _ = await asyncio.wait([*tasks, stopper], return_when=asyncio.FIRST_COMPLETED)
+    finally:
+        for task in [*tasks, stopper]:
+            task.cancel()
+        await asyncio.gather(*tasks, stopper, return_exceptions=True)
+    for task in done:
+        if task is not stopper:
+            task.result()  # raises its error
+
+
 async def run_bot(
     config: AppConfig,
     settings: TelegramSettings,
@@ -248,7 +307,8 @@ async def run_bot(
         def polling_failed(error: TelegramError) -> None:
             log.warning("Telegram polling failed: %s", type(error).__name__)
 
-        async with application:
+        await connect_with_retry(application.initialize)
+        try:
             await application.start()
             assert application.updater is not None
             try:
@@ -257,15 +317,22 @@ async def run_bot(
                     allowed_updates=[Update.MESSAGE],
                     drop_pending_updates=False,
                     error_callback=polling_failed,
+                    bootstrap_retries=5,
                 )
-                log.info("the bot is running; press Ctrl+C to stop it")
-                async with asyncio.TaskGroup() as tasks:
-                    tasks.create_task(repeat("updates", follow, telegram.poll_seconds))
-                    tasks.create_task(
-                        repeat("summary", summary.check, telegram.poll_seconds)
-                    )
-                    tasks.create_task(repeat("scan", schedule.check, SCAN_CHECK_SECONDS))
+                log.info("the bot is running; use the Stop script or Ctrl+C to stop it")
+                await run_until_stopped(
+                    [
+                        repeat("updates", follow, telegram.poll_seconds),
+                        repeat("summary", summary.check, telegram.poll_seconds),
+                        repeat("scan", schedule.check, SCAN_CHECK_SECONDS),
+                    ],
+                    wait_for_stop(sender.busy),
+                )
+                log.info("the bot stopped cleanly")
             finally:
                 if application.updater.running:
                     await application.updater.stop()
-                await application.stop()
+                if application.running:
+                    await application.stop()
+        finally:
+            await application.shutdown()

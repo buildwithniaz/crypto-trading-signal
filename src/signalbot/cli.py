@@ -12,6 +12,7 @@ from pathlib import Path
 from pydantic import ValidationError
 from sqlalchemy import Engine
 
+from signalbot import stopping
 from signalbot.bot.service import run_bot
 from signalbot.bot.worker import run_worker
 from signalbot.collector.freshness import check_symbol, watchlist_is_fresh
@@ -421,8 +422,10 @@ def _bot(config: AppConfig) -> int:
     try:
         require_bot_login(engine)
         with bot_lock(engine) as check_lock:
+            stopping.clear("bot")
             asyncio.run(run_bot(config, settings, engine, check_lock))
-        return 1  # not reached: it only ends by raising an error
+        stopping.clear("bot")
+        return 0  # stopped by a request
     except KeyboardInterrupt:
         log.info("the bot was stopped")
         return 130
@@ -463,7 +466,9 @@ async def _execute(
         collector = Collector(exchange, repo, config, archive)
         if args.command == "run":
             assert check_lock is not None
-            await Scheduler(collector, check_lock).run()
+            stopping.clear("collector")
+            # Sleeps are the only place it stops, so it never stops mid-update.
+            await Scheduler(collector, check_lock, sleep=stopping.stoppable_sleep("collector")).run()
             return 1  # not reached: run() only ends by raising an error
 
         options = {"symbols": args.symbols, "datasets": args.datasets}
@@ -520,6 +525,10 @@ def main(argv: Sequence[str] | None = None) -> int:
     except KeyboardInterrupt:
         log.info("stopped; saved data is kept and the next run will continue from it")
         return 130
+    except stopping.StopRequested:
+        stopping.clear("collector")
+        log.info("stopped by request; saved data is kept and the next run will continue from it")
+        return 0
     except Exception:
         log.exception("%s failed", args.command)
         return 1

@@ -117,6 +117,10 @@ class Sender:
         self._lock = asyncio.Lock()
         self._resume_at = datetime.min.replace(tzinfo=UTC)
 
+    def busy(self) -> bool:
+        """Whether a message is being sent right now."""
+        return self._lock.locked()
+
     async def deliver(self, key: str) -> MessageStatus:
         """Try to send a queued message. Returns its status, which may still be queued."""
         async with self._lock:
