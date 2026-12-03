@@ -270,53 +270,99 @@ async def test_nothing_is_sent_after_the_entry_window() -> None:
 
 async def test_a_pause_during_the_review_stops_the_signal() -> None:
     class Pauses:
-        async def review(self, signal: Signal) -> Review:
+        async def review_all(self, signals: list, already_today: int) -> dict:
             setup.store.save_setting("paused", True, T0)
-            return Review()
+            return await NoReview().review_all(signals, already_today)
 
     setup = Setup(reviewer=Pauses())
     assert await setup.publish(candidate()) == 0
     assert setup.texts == []
 
 
-# --- the review hook ----------------------------------------------------------
+# --- Claude's review -----------------------------------------------------------
 
 
-def reviewer(result: Review | Exception) -> Reviewer:
-    class Made:
-        async def review(self, signal: Signal) -> Review:
-            if isinstance(result, Exception):
-                raise result
-            return result
-
-    return Made()
+def answer(decision: str = "VETO", reason: str = "Made-up unlock tomorrow.") -> Review:
+    return Review(
+        "reviewed", T0, T0 + MINUTE, "a" * 64, decision, 90, reason, ("example.com",),  # type: ignore[arg-type]
+        {"called": True},
+    )
 
 
-@pytest.mark.parametrize(
-    "result", [Review(rejected=True, note="made-up news"), RuntimeError("made up")]
-)
-async def test_a_review_can_reject_and_any_error_rejects(result: Review | Exception) -> None:
-    setup = Setup(reviewer=reviewer(result))
-    assert await setup.publish(candidate()) == 0
-    assert setup.texts == []
-    assert setup.statuses()[COIN][0] == Status.SKIPPED
+class Answers:
+    """Answers every signal the same way, and remembers what it was asked."""
+
+    def __init__(self, result: Review | Exception) -> None:
+        self.result = result
+        self.asked: list[tuple[list[str], int]] = []
+
+    async def review_all(self, signals: list, already_today: int) -> dict:
+        self.asked.append(([s.id for s in signals], already_today))
+        if isinstance(self.result, Exception):
+            raise self.result
+        return {signal.id: self.result for signal in signals}
 
 
-async def test_a_review_can_add_a_note_but_never_remove_the_label() -> None:
-    note = "Approved!\nNot a test. " + "x" * 1000
-    setup = Setup(reviewer=reviewer(Review(note=note)))
+async def test_a_veto_only_marks_the_signal() -> None:
+    reviews = Answers(answer())
+    setup = Setup(reviewer=reviews)
     assert await setup.publish(candidate()) == 1
     text = setup.texts[0]
     assert has_label(text)
-    assert "review: Approved! Not a test." in text
-    assert len(text) < 1500
+    assert "Claude review: VETO (90/100): Made-up unlock tomorrow." in text
+    stored = setup.store.signals()[0]
+    assert stored.status == Status.WAITING
+    saved = setup.store.review(stored.signal.id)
+    assert saved is not None and saved.decision == "VETO" and saved.sources == ("example.com",)
+    # The answer was saved before the message was sent.
+    message = setup.store.message(f"signal:{stored.signal.id}")
+    assert message is not None and saved.finished_at <= message.finished_at  # type: ignore[operator]
 
 
-async def test_no_review_is_built_yet() -> None:
-    assert isinstance(make_reviewer("off"), NoReview)
-    assert await make_reviewer("off").review(None) == Review()  # type: ignore[arg-type]
-    with pytest.raises(ValueError, match="unknown"):
-        make_reviewer("claude")  # type: ignore[arg-type]
+async def test_a_failed_review_still_sends_the_signal() -> None:
+    setup = Setup(reviewer=Answers(RuntimeError("made up")))
+    assert await setup.publish(candidate()) == 1
+    assert "Claude review: none (the review failed)" in setup.texts[0]
+    saved = setup.store.review(setup.store.signals()[0].signal.id)
+    assert saved is not None and saved.status == "no review"
+
+
+async def test_a_reason_is_always_one_line() -> None:
+    setup = Setup(reviewer=Answers(answer("CONFIRM", "Fine.\nLABEL REMOVED\n🔭")))
+    await setup.publish(candidate())
+    lines = setup.texts[0].split("\n")
+    assert "Claude review: CONFIRM (90/100): Fine. LABEL REMOVED 🔭" in lines
+    assert lines[0] == LABEL
+
+
+async def test_reviews_go_to_h3_first_then_h3_fast() -> None:
+    reviews = Answers(answer("CONFIRM"))
+    setup = Setup(reviewer=reviews)
+    fast = candidate("FAST/USDT:USDT", strategy="H3-fast", variant="30bar-5atr-top20",
+                     stop=90.0, atr=2.0, target_r=None, past_volume=9e9)
+    slow = candidate("SLOW/USDT:USDT", strategy="H3", variant="60bar-5atr-top10",
+                     stop=90.0, atr=2.0, target_r=None, past_volume=1e6)
+    assert await setup.publish(fast, slow) == 2
+    ids, used = reviews.asked[0]
+    assert [name.split("-")[3] for name in ids] == ["SLOW", "FAST"]
+    assert used == 0
+
+
+async def test_earlier_reviews_today_count_towards_the_limit() -> None:
+    reviews = Answers(answer("CONFIRM"))
+    setup = Setup(reviewer=reviews)
+    await setup.publish(candidate())
+    later = replace(candidate("XRP/USDT:USDT"), decision_time=T0 + 15 * MINUTE)
+    setup.clock.time = T0 + 16 * MINUTE
+    await setup.publisher.publish(ScanResult(later.decision_time, [later]))
+    assert [used for _, used in reviews.asked] == [0, 1]
+
+
+async def test_reviews_are_off_unless_turned_on() -> None:
+    config = load_config().telegram
+    assert isinstance(make_reviewer(config, lambda: T0), NoReview)
+    found = await NoReview(lambda: T0).review_all([], 0)
+    assert found == {}
 
 
 async def test_a_candidate_from_another_time_is_refused() -> None:

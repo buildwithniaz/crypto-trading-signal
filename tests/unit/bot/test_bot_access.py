@@ -84,11 +84,18 @@ def test_scanning_and_review_start_off_and_nothing_is_approved() -> None:
     assert telegram.approved == []
 
 
-def test_review_cannot_be_turned_on_yet() -> None:
+def test_review_settings_are_as_pre_registered() -> None:
+    telegram = load_config().telegram
+    assert telegram.review_daily_limit == 10
+    assert telegram.review_timeout_seconds == 240
+    assert telegram.review_concurrency == 2
+    assert telegram.review_command.name == "claude.exe"
     raw = load_config().model_dump()
-    raw["telegram"]["review"] = "claude"
-    with pytest.raises(ValidationError):
-        AppConfig.model_validate(raw)
+    for name, value in (("review", "api"), ("review_daily_limit", 11),
+                        ("review_timeout_seconds", 241), ("review_concurrency", 3)):
+        changed = {**raw, "telegram": {**raw["telegram"], name: value}}
+        with pytest.raises(ValidationError):
+            AppConfig.model_validate(changed)
 
 
 def test_a_record_must_be_a_file_in_the_promotions_folder() -> None:

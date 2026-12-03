@@ -162,8 +162,12 @@ class TelegramConfig(_Section):
     poll_seconds: int = Field(ge=5, le=60)
     price_max_age_seconds: int = Field(ge=60, le=600)
     price_max_difference: float = Field(gt=0, le=0.02)
-    # "off" is the only choice until the optional Claude review is built.
-    review: Literal["off"]
+    # Claude's review, using the user's Pro login. Fixed in docs/live-observation-plan.md.
+    review: Literal["off", "claude"]
+    review_command: Path
+    review_daily_limit: int = Field(ge=0, le=10)
+    review_timeout_seconds: int = Field(gt=0, le=240)
+    review_concurrency: int = Field(ge=1, le=2)
     log_file: Path
     # The strategies under live observation. Any strategy not listed isn't scanned.
     strategies: list[Literal["H3", "H3-fast", "T6"]]

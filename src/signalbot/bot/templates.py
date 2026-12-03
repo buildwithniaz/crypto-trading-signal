@@ -13,6 +13,7 @@ from signalbot.bot.model import DISCLAIMER, Event, Message, Signal
 
 # An update sent this long after its event is marked as late.
 LATE_AFTER = timedelta(minutes=3)
+REVIEW = "Claude review"
 
 
 def price_text(value: float) -> str:
@@ -57,7 +58,9 @@ def signal_message(signal: Signal, headline: str, levels: Sequence[str]) -> Mess
         f"Timeframe: {signal.timeframe} · Regime: {signal.regime}",
         *levels,
         f"Entry valid until: {time_text(signal.valid_until)}",
-        f"Evidence: {'; '.join(signal.evidence)}",
+        f"Evidence: {'; '.join(e for e in signal.evidence if not e.startswith(REVIEW))}",
+        # Claude's review gets its own line, and is always one line.
+        *(" ".join(e.split()) for e in signal.evidence if e.startswith(REVIEW)),
         "Data: "
         + "; ".join(
             f"{item.name} to {time_text(item.until)} ({item.source})" for item in signal.data

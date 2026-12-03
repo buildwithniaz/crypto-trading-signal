@@ -125,7 +125,13 @@ poll_seconds = 20
 price_max_age_seconds = 150
 # The largest allowed difference between the latest 1m candle and a live quote.
 price_max_difference = 0.01
+# Stays "off" until the user approves the first real test review.
 review = "off"
+# Not on PATH on this PC, so its path is given. "~" is the home folder.
+review_command = "~/.local/bin/claude.exe"
+review_daily_limit = 10
+review_timeout_seconds = 240
+review_concurrency = 2
 # Separate from the collector's log: on Windows, two programs can't rotate one file.
 log_file = "logs/bot.log"
 # Every setup keeps the observe-only label unless it's listed here AND its record

@@ -8,7 +8,7 @@ import hashlib
 from collections.abc import Iterable
 from dataclasses import asdict, dataclass
 from datetime import UTC, datetime
-from typing import Any
+from typing import TYPE_CHECKING, Any
 
 from sqlalchemy import (
     JSON,
@@ -43,6 +43,9 @@ from signalbot.bot.model import (
     StoredSignal,
 )
 from signalbot.bot.promotion import Setup
+
+if TYPE_CHECKING:
+    from signalbot.bot.review import Review
 
 
 class UtcDateTime(TypeDecorator[datetime]):
@@ -206,6 +209,7 @@ class Store:
         *,
         message: Message | None = None,
         reason: str | None = None,
+        review: "Review | None" = None,
     ) -> bool:
         """False if this signal was already saved, in which case nothing changes."""
         with self.engine.begin() as connection:
@@ -248,9 +252,44 @@ class Store:
                     updated_at=now,
                 )
             )
+            if review is not None:
+                connection.execute(
+                    insert(reviews).values(
+                        signal_id=signal.id,
+                        requested_at=review.requested_at,
+                        finished_at=review.finished_at,
+                        status=review.status,
+                        decision=review.decision,
+                        confidence=review.confidence,
+                        reason=review.reason,
+                        sources=list(review.sources),
+                        prompt_sha256=review.prompt_sha256,
+                        details=review.details,
+                    )
+                )
             if message:
                 self._queue(connection, message, now)
         return True
+
+    def review(self, signal_id: str) -> "Review | None":
+        from signalbot.bot.review import Review
+
+        with self.engine.connect() as connection:
+            row = connection.execute(
+                select(reviews).where(reviews.c.signal_id == signal_id)
+            ).first()
+        if row is None:
+            return None
+        return Review(
+            row.status, row.requested_at, row.finished_at, row.prompt_sha256,
+            row.decision, row.confidence, row.reason, tuple(row.sources), row.details,
+        )
+
+    def reviews_used(self, since: datetime) -> int:
+        """How many times claude was run since this time, including failures."""
+        query = select(reviews.c.details).where(reviews.c.requested_at >= since)
+        with self.engine.connect() as connection:
+            return sum(bool(row.details.get("called")) for row in connection.execute(query))
 
     def change_signal(
         self,

@@ -177,7 +177,7 @@ async def run_bot(
         # Add a follower here for each new kind of signal.
         tracker = Tracker(store, gate, {KIND: follower}, clock.now)
         publisher = Publisher(
-            store, sender, gate, tracker, make_reviewer(telegram.review), config, clock.now
+            store, sender, gate, tracker, make_reviewer(telegram, clock.now), config, clock.now
         )
 
         async def freshness() -> FreshnessSummary:
