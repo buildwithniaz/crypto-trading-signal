@@ -19,7 +19,14 @@ has never been run, and scanning and Claude's review are off.
 - **Tests (3 December):** all 1,845 passed (the 3 live exchange tests weren't run).
 - **Before observation starts, ask the user about each of these:**
   1. ~~A verified backup, then migration 0009~~ Done on 3 December.
-  2. The user signs in with `claude auth login` (Pro), then one real test review.
+  2. ~~Sign-in and one real test review~~ Done on 3 December, 23:34 Dhaka time.
+     `claude auth status` showed `authMethod: claude.ai` and `subscriptionType: pro`. A
+     made-up H3 BTC long at $100,000 was reviewed in 20 seconds: VETO, 90/100, with 7
+     sources. The run used no API key (`apiKeySource: none`), only web search and fetch,
+     no MCP servers and `dontAsk`. The prompt hash matched. The veto was partly because
+     the made-up price was far from the real one (about $52,000). Nothing was saved or
+     sent. Reviews are still off in the config.
+  3. (was 2) The user signs in with `claude auth login` (Pro), then one real test review.
   3. Updating the collector, a real scan's time and memory, and starting observation.
 
 **Earlier status (2 December 2026):** steps 1-8 are done.
