@@ -536,7 +536,8 @@ async def test_a_slow_process_is_really_stopped(tmp_path: Path, cancel: bool) ->
     work: Awaitable[bytes] = run_process([*python(code), str(file)], 30 if cancel else 2)
     if cancel:
         task = asyncio.ensure_future(work)
-        while not file.exists():
+        # Wait for its first write, not just the file, so the check below is fair.
+        while not file.exists() or file.stat().st_size == 0:
             await asyncio.sleep(0.05)
         task.cancel()
         with pytest.raises(asyncio.CancelledError):
