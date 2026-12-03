@@ -573,10 +573,12 @@ had their **one** real-data run, under the [H2-only note](phase-2-round-2-h2-run
 (see the [report](phase-2-round-2-report.md) and the results below). **Don't run them
 again or change their rules or limits.**
 
-**Now (2 December 2026): the grouped H1/H3 calibration, on made-up data only.** The code
-was built as approved in `8800b9f` and frozen in `f5757f6`. The eight cases run **once**.
-**If any limit is reached, or the run doesn't finish, stop and ask the user.** A real-data
-run of H1 and H3 needs the user's approval, even if the calibration passes. **Don't run
+**STOPPED for the user's review (3 December 2026): the grouped calibration passed.** The
+code was built as approved in `8800b9f` and frozen in `f5757f6`. The eight cases ran
+**once**, on made-up data only, and no limit was reached (results below). **The waves
+cases were close to their limits.** H1 and H3 still haven't run on real data. **That
+needs the user's approval.** Don't change the method, cases or limits because of these
+results. **Don't run
 Alembic from this folder:** migration 0008 (bot schema) was applied from the Telegram
 worktree. The integration tests run Alembic on a temporary database, so they need the
 user's OK.
@@ -602,7 +604,7 @@ passes.**
 | 4a. Calibration script, with its stop rule set before running it | Done (`11a86b5`) |
 | 4b. Pass rules, log, command, report and full made-up run | Done (`4af9dcc`, `0057c8c`) |
 | 4c. Calibration | **Finished: STOP.** H3 clustered reached its limit |
-| 4d. Grouped random comparison (H1 and H3) | **Built and frozen** (`f5757f6`), as approved in `8800b9f`. Round 2 tests: 128 passed. **Calibration running** |
+| 4d. Grouped random comparison (H1 and H3) | **Built and frozen** (`f5757f6`), as approved in `8800b9f`. Round 2 tests: 128 passed. **Calibration passed** (no limit reached), but waves was close |
 | 4e. H2-only note and code | Done. The note was committed by itself first (`dde7cd9`) |
 | 5. Review, full tests and final code (H2 only) | Done: **1,380 passed and none were skipped** (3 opt-in live tests not run). Everything the calibration loads matches `0057c8c` |
 | 6. One real run of H2a and H2b, then **STOP for the user's review** | **Done (`d7d5fbf`): both rejected.** Waiting for review. The trial count went from 176 to 184 |
@@ -702,6 +704,55 @@ come from commit `ea7074e`, which has the final code from `a82e861` plus progres
   endings were changed. Every entry stayed the same, and **Git shows 44 new lines and no
   changed lines**. The original file is saved, unchanged, as
   `logs/phase-2-trials-after-h2-run-original-bytes.jsonl` (not in Git).
+
+**Grouped calibration results (3 December 2026)**
+
+This used `scripts/calibrate_round2.py` with the code frozen in `f5757f6`, from commit
+`4206d10` with no uncommitted changes. It used **only made-up prices without an edge**,
+with 400 markets for each case and 999 random runs. All 3,200 markets could be tested.
+It took 12.9 hours (20:10 to 09:05 local time). The final line was "No limit was
+reached." The full output is in `logs/calibration-round2-grouped.txt` (not in Git). The
+first calibration's output is now `logs/calibration-round2-first.txt`.
+
+Each case shows passes for the random test, the bootstrap and both. The limits are 9, 28
+and 9.
+
+| Case | Random | Bootstrap | Both | Groups | Largest group | Minutes |
+|---|---|---|---|---|---|---|
+| H1 separate | 4 | 20 | 4 | 152.4 | 2.4 | 104.8 |
+| H1 clustered | 1 | 16 | 1 | 82.3 | 4.3 | 121.6 |
+| H1 nearby | 1 | 17 | 1 | 84.2 | 4.0 | 114.7 |
+| H1 waves | 5 | 24 | 5 | 75.4 | 3.8 | 89.7 |
+| H3 separate | 4 | 15 | 4 | 104.2 | 2.2 | 84.2 |
+| H3 clustered | 4 | 16 | 4 | 55.6 | 3.8 | 98.1 |
+| H3 nearby | 2 | 16 | 2 | 56.6 | 3.6 | 91.5 |
+| H3 waves | **8** | 26 | **8** | 50.5 | 3.4 | 70.4 |
+
+- **Groups and largest group** are averages for each market. No group ever needed the
+  wider regime search, because made-up markets have only one regime.
+
+H1 and H3 combined use 800 markets for each type. Their limits are 14, 51 and 14.
+
+| Type | Random | Bootstrap | Both |
+|---|---|---|---|
+| Separate | 8 | 35 | 8 |
+| Clustered | 5 | 32 | 5 |
+| Nearby | 3 | 33 | 3 |
+| Waves | **13** | **50** | **13** |
+
+- **The fix worked for trades at the same time:** H3 clustered fell from 9 passes for both
+  tests to 4, and H1 clustered fell from 8 to 1. Each old market's trades matched the old
+  script exactly, so the change came only from the new matching.
+- **Waves were close to their limits:** combined, they were 1 below each limit, and H3
+  waves alone was 1 below. This was expected in the approved document, because 24-hour
+  groups only partly cover waves. It still counts as a pass under the approved rule.
+  **Real H1/H3 results should be read with this in mind.** The pass rate could be above
+  1% when signals arrive in waves over several days.
+- **What isn't covered:** made-up markets have one regime and always-allowed coins, so
+  regime matching and coin-list changes weren't tested. Each case used one fixed variant,
+  so choosing variants wasn't tested either. A pass doesn't prove the rate is right.
+- **Not done:** the integration tests need Alembic, which the user said not to run from
+  this folder, so they weren't run.
 
 **Grouped matching: how it was built (2 December 2026)**
 
