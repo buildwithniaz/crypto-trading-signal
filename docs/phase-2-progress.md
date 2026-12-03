@@ -751,8 +751,10 @@ H1 and H3 combined use 800 markets for each type. Their limits are 14, 51 and 14
 - **What isn't covered:** made-up markets have one regime and always-allowed coins, so
   regime matching and coin-list changes weren't tested. Each case used one fixed variant,
   so choosing variants wasn't tested either. A pass doesn't prove the rate is right.
-- **Not done:** the integration tests need Alembic, which the user said not to run from
-  this folder, so they weren't run.
+- **Tests after the calibration:** all 1,269 unit tests passed, with none skipped. They
+  include round 1's saved hashes. **The integration tests weren't run,** because they use
+  Alembic, which the user said not to run from this folder. **They need the user's OK
+  before any real-data run.**
 
 **Grouped matching: how it was built (2 December 2026)**
 
