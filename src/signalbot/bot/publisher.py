@@ -12,17 +12,19 @@ from datetime import datetime, timedelta
 from signalbot.backtest.costs import slippage
 from signalbot.bot import single
 from signalbot.bot.labels import LabelGate
-from signalbot.bot.model import DataPoint, Signal, Status
+from signalbot.bot.labels import LABEL
+from signalbot.bot.model import DISCLAIMER, DataPoint, Message, MessageStatus, Signal, Status
 from signalbot.bot.promotion import Setup
 from signalbot.bot.review import Reviewer
 from signalbot.bot.sender import Sender
-from signalbot.bot.single import Plan
+from signalbot.bot.single import Plan, State
 from signalbot.bot.store import Store
-from signalbot.bot.templates import signal_message
+from signalbot.bot.templates import price_text, signal_message, time_text
 from signalbot.bot.tracker import Tracker
 from signalbot.config import AppConfig, BacktestConfig
 from signalbot.regime.classifier import Regime
 from signalbot.scanner.live_strategies import TREND_STRATEGIES
+from signalbot.scanner import t6
 from signalbot.scanner.t6 import SIX_HOURS, STOP_ATR
 from signalbot.scanner.scan import Candidate, ScanResult
 from signalbot.setups.base import MAX_STOP_ATR, MIN_STOP_ATR, STOP_TOLERANCE_ATR
@@ -163,7 +165,7 @@ def make_signal(
         decision_time=time,
         valid_until=time + window,
         labelled=labelled,
-        regime=Regime(candidate.regime).name,
+        regime="not used" if candidate.strategy == t6.NAME else Regime(candidate.regime).name,
         result=DEVELOPMENT_RESULTS.get(candidate.strategy, "no result on record"),
         evidence=(
             f"{description} ({rule})",
@@ -198,16 +200,96 @@ class Publisher:
         """Returns how many signals were queued."""
         for symbol, why in result.skipped.items():
             log.info("not scanned: %s: %s", symbol, why)
-        # As in the backtest, the highest past volume goes first.
+        if any(c.decision_time != result.decision_time for c in result.candidates):
+            raise ValueError("a candidate has the wrong decision time")
+        picks = [c for c in result.candidates if c.strategy == t6.NAME]
+        # H3 first, then H3-fast. As in the backtest, the highest past volume goes first.
+        order = {name: number for number, name in enumerate(TREND_STRATEGIES)}
         ordered = sorted(
-            result.candidates, key=lambda c: (-(c.past_volume or 0.0), c.symbol)
+            (c for c in result.candidates if c.strategy != t6.NAME),
+            key=lambda c: (order.get(c.strategy, len(order)), -(c.past_volume or 0.0), c.symbol),
         )
         queued = 0
         for candidate in ordered:
-            if candidate.decision_time != result.decision_time:
-                raise ValueError("a candidate has the wrong decision time")
             queued += await self._publish(candidate)
+        rebalance = t6.NAME in self._config.telegram.strategies
+        if rebalance and t6.is_rebalance(result.decision_time):
+            if "all" in result.skipped:
+                log.warning("no T6 rebalance: %s", result.skipped["all"])
+            else:
+                queued += await self._rebalance(result.decision_time, picks)
         return queued
+
+    async def _rebalance(self, decision_time: datetime, picks: list[Candidate]) -> int:
+        """T6's weekly message: new positions, continuing ones and ones that close.
+
+        A coin that isn't picked again closes at the first full minute after this
+        message. One that's picked again in the same direction continues.
+        """
+        if self._stopped(decision_time):
+            return 0
+        key = f"rebalance:{t6.NAME}:{decision_time:%Y%m%d-%H%M}"
+        if self._store.message(key):
+            return 0
+        window = timedelta(minutes=self._config.telegram.entry_window_minutes)
+        held = {
+            item.signal.subject: item
+            for item in self._store.active()
+            if item.signal.setup.strategy == t6.NAME
+        }
+        picked = {c.symbol: c for c in picks}
+        continuing, leaving = [], []
+        for symbol, item in held.items():
+            direction = Plan.model_validate(item.signal.plan).direction
+            pick = picked.get(symbol)
+            same = pick is not None and (pick.direction == "long") == (direction > 0)
+            (continuing if same else leaving).append(item)
+        labelled = self._gate.needs_label(Setup(t6.NAME, t6.VARIANT, single.KIND))
+        entries: list[tuple[Signal, Plan, Candidate]] = []
+        left_out: list[tuple[Signal, str]] = []
+        ordered = sorted(picks, key=lambda c: (c.direction != "long", c.rank or 0))
+        for candidate in ordered:
+            if candidate.symbol in held:
+                if held[candidate.symbol] in leaving:
+                    signal = replace(
+                        make_signal(candidate, None, window, labelled), message_key=key
+                    )
+                    left_out.append((signal, "its previous position is still closing"))
+                continue
+            plan = make_plan(self._config.backtest, candidate)
+            valid = plan if isinstance(plan, Plan) else None
+            signal = replace(make_signal(candidate, valid, window, labelled), message_key=key)
+            if valid is None:
+                left_out.append((signal, str(plan)))
+            else:
+                entries.append((signal, valid, candidate))
+        if self._stopped(decision_time):
+            return 0
+        now = self._now()
+        for signal, reason in left_out:
+            self._skip(signal, reason)
+        added = [
+            item for item in entries if self._store.add_signal(item[0], Status.QUEUED, now)
+        ]
+        text = rebalance_text(
+            decision_time, decision_time + window, added, continuing, leaving, left_out, labelled
+        )
+        expires = decision_time + window
+        self._store.queue(Message(key, "rebalance", text, expires_at=expires), now)
+        await self._sender.deliver(key)
+        sent = self._store.message(key)
+        at = sent.finished_at if sent and sent.status == MessageStatus.SENT else None
+        for item in leaving:
+            state = State.model_validate(item.state) if item.state else None
+            if state is None or state.exit_requested_at is not None:
+                continue
+            asked = state.model_copy(update={"exit_requested_at": at or self._now()})
+            self._store.change_signal(
+                item.signal.id, item.status, item.status,
+                asked.model_dump(mode="json"), self._now(),
+            )
+        self._tracker.reconcile()
+        return len(added)
 
     async def _publish(self, candidate: Candidate) -> bool:
         if self._stopped(candidate.decision_time):
@@ -285,3 +367,59 @@ class Publisher:
         log.info("%s left out: %s", signal.id, reason)
         self._store.add_signal(signal, Status.SKIPPED, self._now(), reason=reason)
         return False
+
+
+def _side(plan_or_direction: object) -> str:
+    direction = getattr(plan_or_direction, "direction", plan_or_direction)
+    return "LONG" if direction in (1, "long") else "SHORT"
+
+
+def rebalance_text(
+    decision_time: datetime,
+    entry_until: datetime,
+    entries: list[tuple[Signal, Plan, Candidate]],
+    continuing: list,
+    leaving: list,
+    left_out: list[tuple[Signal, str]],
+    labelled: bool,
+) -> str:
+    """One plain message for the whole rebalance."""
+    lines = [
+        f"{t6.NAME} weekly rebalance · 6h trend portfolio ({t6.VARIANT})",
+        "Observation only: no buying or selling, and no real money.",
+        f"Development test: {DEVELOPMENT_RESULTS[t6.NAME]}",
+        f"Rebalance: {time_text(decision_time)}",
+        "",
+        f"New positions (entry: first full minute after this message, until "
+        f"{time_text(entry_until)}):",
+    ]
+    for signal, plan, candidate in entries:
+        coin = single.coin_name(signal.subject)
+        weight = f"{(candidate.weight or 0):.0%}"
+        momentum = f"{(candidate.score or 0):+.1%}"
+        lines.append(
+            f"  {_side(plan)} {coin} · weight {weight} · 30-day momentum {momentum}"
+        )
+        lines.append(
+            f"    about {price_text(plan.price)}, stop about {price_text(plan.stop)} "
+            f"(2.5 ATR from entry, trailing at each 6h close) · ID {signal.id}"
+        )
+        lines.extend(f"    {item}" for item in signal.evidence if item.startswith("review"))
+    if not entries:
+        lines.append("  none")
+    for title, items in (("Continuing", continuing), ("Closing at the next full minute", leaving)):
+        names = [
+            f"{_side(Plan.model_validate(i.signal.plan))} "
+            f"{single.coin_name(i.signal.subject)} ({i.signal.id})"
+            for i in items
+        ]
+        lines.append(f"{title}: {', '.join(names) or 'none'}")
+    if left_out:
+        lines.append("Left out by the rules:")
+        lines.extend(
+            f"  {single.coin_name(signal.subject)}: {reason}" for signal, reason in left_out
+        )
+    source = entries[0][2].candles_source if entries else "binanceusdm:rest"
+    lines += [f"Data: 6h bars to {time_text(decision_time)} ({source})", DISCLAIMER]
+    text = "\n".join(lines)
+    return f"{LABEL}\n{text}" if labelled else text

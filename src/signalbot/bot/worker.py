@@ -25,6 +25,7 @@ from signalbot.exchange.client import PublicExchange
 from signalbot.logging_setup import setup_logging
 from signalbot.scanner.market_view import MarketView, live_market_view
 from signalbot.timeutils import TIMEFRAMES, floor_time
+from signalbot.scanner import t6
 from signalbot.scanner.live_scan import scan_trends_live
 from signalbot.scanner.scan import ScanResult
 
@@ -96,9 +97,16 @@ def _scan(engine: Engine, config: AppConfig, exchange: str, now: datetime) -> Sc
     as_of, ranked = saved
     if not watchlist_is_fresh(as_of, config.freshness, now):
         return ScanResult(decision_time, skipped={"all": "the watchlist is old"})
-    return scan_trends_live(
-        engine, config, exchange, now, ranked, config.telegram.strategies
-    )
+    found = scan_trends_live(engine, config, exchange, now, ranked, config.telegram.strategies)
+    if t6.NAME in config.telegram.strategies and t6.is_rebalance(found.decision_time):
+        portfolio = t6.scan_t6_live(engine, config, exchange, now, ranked)
+        if portfolio.decision_time != found.decision_time:
+            raise ValueError("the two scans used different times")
+        found.candidates.extend(portfolio.candidates)
+        found.skipped.update(
+            {f"{t6.NAME} {symbol}": why for symbol, why in portfolio.skipped.items()}
+        )
+    return found
 
 
 def run_worker(job: Job, config: AppConfig) -> int:
