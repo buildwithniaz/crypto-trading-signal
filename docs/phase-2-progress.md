@@ -573,12 +573,11 @@ had their **one** real-data run, under the [H2-only note](phase-2-round-2-h2-run
 (see the [report](phase-2-round-2-report.md) and the results below). **Don't run them
 again or change their rules or limits.**
 
-**STOPPED for the user's review (3 December 2026): the grouped calibration passed.** The
-code was built as approved in `8800b9f` and frozen in `f5757f6`. The eight cases ran
-**once**, on made-up data only, and no limit was reached (results below). **The waves
-cases were close to their limits.** H1 and H3 still haven't run on real data. **That
-needs the user's approval.** Don't change the method, cases or limits because of these
-results. **Don't run
+**STOPPED for the user's review (3 December 2026): round 2 found no edge.** All four
+strategies had their one real-data run, and all were rejected. H1 and H3 ran once, with
+the user's approval, after the grouped calibration passed (see the
+[H1/H3 report](phase-2-round-2-h1-h3-report.md) and the results below). **Don't run any
+round 2 strategy again or change its rules or limits.** The holdout stays locked. **Don't run
 Alembic from this folder:** migration 0008 (bot schema) was applied from the Telegram
 worktree. The integration tests run Alembic on a temporary database, so they need the
 user's OK.
@@ -605,6 +604,7 @@ passes.**
 | 4b. Pass rules, log, command, report and full made-up run | Done (`4af9dcc`, `0057c8c`) |
 | 4c. Calibration | **Finished: STOP.** H3 clustered reached its limit |
 | 4d. Grouped random comparison (H1 and H3) | **Built and frozen** (`f5757f6`), as approved in `8800b9f`. Round 2 tests: 128 passed. **Calibration passed** (no limit reached), but waves was close |
+| 7. One real run of H1 and H3, then **STOP for the user's review** | **Done (`da040e1`): both rejected.** The trial count went from 184 to 196. Waiting for review |
 | 4e. H2-only note and code | Done. The note was committed by itself first (`dde7cd9`) |
 | 5. Review, full tests and final code (H2 only) | Done: **1,380 passed and none were skipped** (3 opt-in live tests not run). Everything the calibration loads matches `0057c8c` |
 | 6. One real run of H2a and H2b, then **STOP for the user's review** | **Done (`d7d5fbf`): both rejected.** Waiting for review. The trial count went from 176 to 184 |
@@ -704,6 +704,43 @@ come from commit `ea7074e`, which has the final code from `a82e861` plus progres
   endings were changed. Every entry stayed the same, and **Git shows 44 new lines and no
   changed lines**. The original file is saved, unchanged, as
   `logs/phase-2-trials-after-h2-run-original-bytes.jsonl` (not in Git).
+
+**H1 and H3 real-data results (3 December 2026)**
+
+These are development results for September 2023 to August 2026, after all costs. They
+come from commit `5b63084`, with no uncommitted changes. The run took 5.5 minutes.
+
+| | H1 (funding extremes) | H3 (4h breakouts) |
+|---|---|---|
+| **Decision** | **Rejected:** failed 9 of 11 rules | **Rejected:** failed 9 of 11 rules |
+| Trades, and trades per week | 262, 1.67 | 322, 2.06 |
+| Average R: gross, then net | -0.099R, then **-0.124R** | +0.017R, then **-0.022R** |
+| Profit factor (needs 1.2) | 0.62 | 0.95 |
+| Positive test periods (needs 7 of 12) | 1 | 5 |
+| Grouped random test, p (needs at most 0.01) | 0.6973 | 0.8911 |
+| Groups (largest), and groups that needed any regime | 135 (4), and 33 | 218 (4), and 18 |
+
+- **Neither strategy was close to passing.** H1 lost money even before costs. H3 made a
+  little before costs, but costs were larger. Both did worse than the median random
+  entry. Both had enough trades, and a final variant qualified, but those were the only
+  rules they passed. Training results looked better, especially for H3, but test periods
+  didn't confirm them.
+- **Every random group was matched,** and none had fewer than 30 shifts.
+- **Clustering, added to the report after the run at the user's request.** It changes
+  no result. With 3 days, 93% of real trades had another coin's trade nearby, close to
+  the made-up waves cases (99-100%). Fewer were in 24-hour groups: 78% for H1 and 58%
+  for H3, compared with 88% for waves. So the real signals were strongly clustered.
+  Neither strategy got near the random test's limit anyway.
+- **Checks:** 26 runs (2 baselines, 14 for H1 and 10 for H3), and none failed. Both
+  baselines match round 1 exactly. Every new log entry has the right code, plan and
+  grouping document, and the log's hashes are valid. The saved trades match the logged
+  counts and averages. The H2 report wasn't touched, and the holdout wasn't used.
+- **Tests before the run:** all 1,412 passed, none were skipped, and the 3 opt-in live tests
+  didn't run. The integration tests ran on temporary databases only. A new guard refuses
+  any database that isn't a temporary `signalbot_test_` one, or has the real database's
+  name. The real database stayed at migration 0008.
+- **Trade file:** `.gitignore` excludes `*.csv`, so `phase-2-round-2-h1-h3-trades.csv` was
+  committed with `git add -f`.
 
 **Grouped calibration results (3 December 2026)**
 
