@@ -31,8 +31,6 @@ from signalbot.setups.base import MAX_STOP_ATR, MIN_STOP_ATR, STOP_TOLERANCE_ATR
 
 log = logging.getLogger(__name__)
 
-MAX_NOTE = 300
-
 # From docs/phase-2-development-report.md. These are only shown in messages, and
 # have no effect on the label.
 DEVELOPMENT_RESULTS = {

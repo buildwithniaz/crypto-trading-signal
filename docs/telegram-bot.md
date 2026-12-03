@@ -1,7 +1,22 @@
 # Telegram bot
 
-**Status (2 December 2026):** steps 1-8 are done. **The bot has never been run**, and
-scanning is off. Steps 9-10 are next.
+**Status (3 December 2026): live observation is built, but hasn't started.** The bot
+has never been run, scanning and Claude's review are off, and migration 0009 isn't
+applied. The rules are in [live-observation-plan.md](live-observation-plan.md) and
+[live-observation-details.md](live-observation-details.md).
+
+- **Strategies:** H3, H3-fast and T6 send only "🔭 LIVE SIGNAL — OBSERVE ONLY" signals.
+  A, B and C are no longer scanned live.
+- **Round 2** was merged at `2f58b7c`. The research code is identical, and its
+  fingerprint (`00ef2dcc5b77`) matches the H1/H3 report.
+- **Tests (3 December):** all 1,845 passed (the 3 live exchange tests weren't run).
+- **Before observation starts, ask the user about each of these:**
+  1. A verified backup, then migration 0009 and running `create_bot_user.py` again,
+     because the bot's login needs the new tables.
+  2. The user signs in with `claude auth login` (Pro), then one real test review.
+  3. Updating the collector, a real scan's time and memory, and starting observation.
+
+**Earlier status (2 December 2026):** steps 1-8 are done.
 
 - **Step 7 (1 December):** all 1,544 tests passed, including 66 for the bot's tables,
   login and lock on a temporary database. The 3 live exchange tests weren't run. The
