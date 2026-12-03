@@ -1,0 +1,69 @@
+# Live observation: details decided while building
+
+These details were decided while building the code, **before observation started**.
+They don't change any rule in [live-observation-plan.md](live-observation-plan.md),
+which was committed by itself first (`d22b7bf`). They're fixed from now on, like the
+rules themselves.
+
+## All strategies
+
+- **4h closes only:** the bot scans at 00, 04, 08, 12, 16 and 20 UTC. T6's Monday 00:00
+  rebalance is one of these. It waits up to 2 minutes for the collector's candles, and
+  doesn't start a scan more than 150 seconds after the close.
+- **Missed closes are recorded:** each 4h close is saved once as done, failed, paused or
+  missed. When the bot starts, every close since the last record counts as missed, but
+  only after the first recorded scan. `/stats` shows these counts and how much of the
+  time the bot was running.
+- **The old strategies (A, B and C)** are no longer scanned live.
+
+## H3 and H3-fast
+
+- **Code:** both use round 2's `find_signals` and `find_trends` from `2f58b7c`,
+  unchanged. The research fingerprint is still `00ef2dcc5b77`.
+- **H3-fast's channel:** a 30-bar channel is added to the bot's own copy of the 4h
+  table, using round 2's `channel` function. The research code isn't changed.
+- **Funding:** as in the existing scanner, a coin with stale funding has no signal, even
+  though H3 doesn't use funding. It's needed to estimate costs.
+
+## T6
+
+- **ATR history:** T6 loads only the last **60 days** of 15m candles for each coin. ATR
+  depends slightly on where its history starts, so this is fixed.
+- **Stale data:** a coin with stale candles or funding, or no trading in its last 6h
+  bar, can't be picked.
+- **No regime is shown** in its messages, because T6 doesn't use one.
+- **A coin picked in the other direction** first closes its old position. It can be
+  picked again at the next rebalance.
+- **If the watchlist is stale at a rebalance,** there's no rebalance. Positions continue
+  until their stops, or until the next rebalance.
+
+## Claude review
+
+- **Login check first:** before any review, the bot runs `claude auth status --json`. If
+  claude isn't signed in, or isn't using a subscription login, every signal gets "no
+  review", and no prompt is sent.
+- **Output:** claude runs with `--output-format stream-json --verbose`. The answer is
+  only used if the run says it didn't use an API key (`apiKeySource` is `none`) and
+  ended in success.
+- **What claude sees:** only the coin, direction, strategy, timeframe, signal time, price
+  and stop, as JSON after the fixed prompt.
+- **The daily limit** counts every time claude is run since 00:00 UTC, including
+  failures.
+- **Where it appears:** the review has its own line in the signal message, always as
+  one line. For T6, each new position's review is listed under it in the rebalance
+  message.
+- **Saved records:** each review is saved with its signal, in one transaction, before the
+  message is sent. The bot's database login can only add reviews, never change them.
+- **No path with a username:** the config uses `~/.local/bin/claude.exe`.
+  `live-observation-plan.md` still shows the full Windows path. Remove it before the
+  repository is made public, in a change that doesn't touch any rule.
+
+## /stats
+
+- **Drawdown for H3 and H3-fast:** the largest fall in the running total of R, with
+  trades in the order they closed.
+- **T6's portfolio record:** trades in the order they closed. Each risks 0.5% of the
+  record's equity, capped at its weight × its stop distance. This is approximate,
+  because positions that overlap are counted one after another.
+- **The four groups:** a signal without a review, or with a failed one, is in "no
+  review".
