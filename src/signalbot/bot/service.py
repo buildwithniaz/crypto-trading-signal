@@ -96,21 +96,46 @@ class ScanSchedule:
         self._publish = publish
         self._last: datetime | None = None
 
+    def record_missed(self) -> int:
+        """On start: log every 4h close since the last record as missed.
+
+        Only after the first recorded scan, so the time before observation isn't
+        counted. Returns how many were missed.
+        """
+        last = self._store.last_scan_slot()
+        if not self._enabled or last is None:
+            return 0
+        now = self._clock.now()
+        latest = floor_time(now, SCAN_EVERY)
+        if now - latest <= LATEST_START:
+            latest -= SCAN_EVERY  # this one can still be scanned
+        missed, slot = 0, last + SCAN_EVERY
+        while slot <= latest:
+            missed += self._store.record_scan(slot, "missed", "the bot wasn't running", now)
+            slot += SCAN_EVERY
+        return missed
+
     async def check(self) -> None:
-        if not self._enabled or not self._clock.is_synced or self._store.paused:
+        if not self._enabled or not self._clock.is_synced:
             return
         now = self._clock.now()
         slot = floor_time(now, SLOT)
         # H3, H3-fast and T6 only use 4h closes (T6's Monday rebalance is one too).
         if slot == self._last or slot != floor_time(now, SCAN_EVERY):
             return
+        if self._store.paused:
+            self._last = slot
+            self._store.record_scan(slot, "paused", "the bot was paused", now)
+            return
         resumed = self._store.setting("resumed_at")
         if resumed is not None and slot <= datetime.fromisoformat(resumed):
             self._last = slot
+            self._store.record_scan(slot, "paused", "missed while paused", now)
             return
         if now - slot > LATEST_START:
             self._last = slot
             log.info("too late to scan %s", slot.isoformat())
+            self._store.record_scan(slot, "missed", "the bot started too late", now)
             return
         if now - slot < CANDLE_WAIT and not await self._candles_ready(slot):
             return
@@ -126,12 +151,15 @@ class ScanSchedule:
                 f"{len(result.candidates)} found, {sent} queued, "
                 f"{len(result.skipped)} not scanned"
             )
+            status = "done"
         except Exception as error:
             log.error("scan failed: %s", type(error).__name__)
             outcome = f"⚠️ failed ({type(error).__name__})"
+            status = "failed"
         seconds = time.monotonic() - started
         text = f"{time_text(slot)}: {outcome}, {seconds:.0f}s"
         self._store.save_setting("last_scan", text, self._clock.now())
+        self._store.record_scan(slot, status, f"{outcome}, {seconds:.0f}s", self._clock.now())
 
 
 async def repeat(
@@ -191,6 +219,7 @@ async def run_bot(
 
         async def follow() -> None:
             check_lock()
+            store.touch_uptime(run, clock.now())
             await sender.flush()
             # Without the exchange's time, nothing can be checked.
             await clock.sync()
@@ -208,6 +237,13 @@ async def run_bot(
 
         if cut_off := store.recover_interrupted(clock.now()):
             log.warning("%d message(s) may not have arrived, and won't be resent", cut_off)
+        try:
+            await clock.sync()
+        except Exception as error:
+            log.warning("no exchange time yet: %s", type(error).__name__)
+        if clock.is_synced and (missed := schedule.record_missed()):
+            log.warning("%d 4h close(s) were missed while the bot was off", missed)
+        run = store.start_uptime(clock.now())
 
         def polling_failed(error: TelegramError) -> None:
             log.warning("Telegram polling failed: %s", type(error).__name__)

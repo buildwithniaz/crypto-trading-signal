@@ -422,6 +422,76 @@ async def test_scans_only_happen_at_4h_closes() -> None:
     assert scans.scans == 1
 
 
+def recorded(scans: "Scans") -> dict[str, tuple[str, str]]:
+    from signalbot.bot.store import scan_runs
+
+    with scans.store.engine.connect() as connection:
+        rows = connection.execute(scan_runs.select().order_by(scan_runs.c.slot)).all()
+    return {f"{row.slot:%d %H:%M}": (row.status, row.detail) for row in rows}
+
+
+async def test_every_4h_close_is_recorded_once() -> None:
+    scans = Scans()
+    await scans.clock.sync()
+    await scans.schedule.check()
+    await scans.schedule.check()
+    assert list(recorded(scans).values())[0][0] == "done"
+    assert len(recorded(scans)) == 1
+    assert scans.store.scan_counts() == {"done": 1}
+
+
+async def test_paused_and_late_closes_are_recorded() -> None:
+    scans = Scans()
+    await scans.clock.sync()
+    scans.store.save_setting("paused", True, CLOSE)
+    await scans.schedule.check()
+    scans.store.save_setting("paused", False, CLOSE)
+    scans.local.time = CLOSE + timedelta(hours=4, minutes=3)
+    await scans.clock.sync()
+    await scans.schedule.check()
+    assert recorded(scans) == {
+        "10 16:00": ("paused", "the bot was paused"),
+        "10 20:00": ("missed", "the bot started too late"),
+    }
+    assert scans.scans == 0
+
+
+async def test_closes_missed_while_the_bot_was_off_are_recorded_on_start() -> None:
+    scans = Scans()
+    await scans.clock.sync()
+    assert scans.schedule.record_missed() == 0  # nothing before observation starts
+    await scans.schedule.check()  # 16:00 is scanned
+    # The bot stops, and starts again 13 hours later.
+    scans.local.time = CLOSE + timedelta(hours=13)
+    await scans.clock.sync()
+    assert scans.schedule.record_missed() == 3
+    found = recorded(scans)
+    assert [found[slot][0] for slot in ("10 20:00", "11 00:00", "11 04:00")] == ["missed"] * 3
+    assert found["10 20:00"][1] == "the bot wasn't running"
+    assert scans.schedule.record_missed() == 0  # never twice
+
+
+async def test_a_close_that_can_still_be_scanned_is_not_missed() -> None:
+    scans = Scans()
+    await scans.clock.sync()
+    await scans.schedule.check()
+    scans.local.time = CLOSE + timedelta(hours=4, minutes=1)
+    await scans.clock.sync()
+    assert scans.schedule.record_missed() == 0
+    await scans.schedule.check()
+    assert scans.scans == 2
+
+
+def test_uptime_share() -> None:
+    store = make_store()
+    assert store.uptime_share(T0) is None
+    first = store.start_uptime(T0)
+    store.touch_uptime(first, T0 + timedelta(hours=1))
+    second = store.start_uptime(T0 + timedelta(hours=3))
+    store.touch_uptime(second, T0 + timedelta(hours=4))
+    assert store.uptime_share(T0 + timedelta(hours=4)) == 0.5
+
+
 async def test_errors_do_not_stop_the_bot_but_losing_the_lock_does() -> None:
     errors: list[Exception] = [RuntimeError("made up"), LockLost("made up")]
     calls = 0

@@ -458,33 +458,56 @@ def test_results_are_calculated_by_hand() -> None:
     assert found.average_r == pytest.approx(0.375)
     assert found.profit_factor == pytest.approx(1.75)
     assert (found.trades, found.wins) == (4, 2)
-    assert results([]).average_r is None
+    # The running total goes 1.5, 0.5, -0.5, 1.5, so the largest fall is 2R.
+    assert found.drawdown_r == pytest.approx(2.0)
+    assert results([]).average_r is None and results([]).drawdown_r is None
     assert results([1.0]).profit_factor is None
     assert results([-1.0]).profit_factor is None
+    assert results([-1.0, -1.0]).drawdown_r == pytest.approx(2.0)
 
 
-def closed(number: int, net: float | None, **changes: Any) -> StoredSignal:
+def closed(number: int, net: float | None, exit_minute: int = 0, **changes: Any) -> StoredSignal:
     state = State(
-        sent_at=T0, next_minute=T0, entry_time=T0, exit_time=T0, risk=1.0,
-        r_before_funding=net or 0.0, net_r=net,
+        sent_at=T0, next_minute=T0, entry_time=T0, exit_time=T0 + exit_minute * MINUTE,
+        risk=1.0, entry_fill=100.0, r_before_funding=net or 0.0, net_r=net,
     )
     signal = make_signal(id=str(number), **changes)
     return StoredSignal(signal, Status.CLOSED, state.model_dump(mode="json"), None)
 
 
-def test_stats_show_everything_needed_to_judge_them() -> None:
-    signals = [closed(1, 1.5), closed(2, -1.0), closed(3, None)]
-    signals.append(closed(4, 50.0, labelled=False))
-    signals.append(closed(5, 50.0, setup=Setup("H2b", "x", "portfolio")))
-    for number, status in enumerate((Status.UNRESOLVED, Status.CANCELLED), start=6):
+def test_stats_show_four_groups_for_each_strategy() -> None:
+    h3 = {"setup": Setup("H3", "60bar-5atr-top10", "single")}
+    signals = [
+        closed(1, 1.5, 1, **h3), closed(2, -1.0, 2, **h3), closed(3, 2.0, 3, **h3),
+        closed(4, -1.0, 4, **h3), closed(5, None, 5, **h3),
+        closed(6, 50.0, labelled=False), closed(7, 50.0, setup=Setup("H2b", "x", "portfolio")),
+    ]
+    for number, status in enumerate((Status.UNRESOLVED, Status.CANCELLED), start=8):
         signals.append(StoredSignal(make_signal(id=str(number)), status, {}, None))
-    text = stats_text(signals)
-    assert "All: 2 closed · average +0.25R · profit factor 1.50 · 1 won" in text
+    decisions = {"1": "CONFIRM", "2": "VETO", "3": "CONFIRM", "4": None}
+    text = stats_text(signals, decisions, {"done": 12, "missed": 3})
+    assert "H3:" in text
+    assert "  all: 4 closed · average +0.38R · profit factor 1.75 · 2 won · max drawdown 1.0R" in text
+    assert "  confirmed: 2 closed · average +1.75R · profit factor n/a · 2 won · max drawdown 0.0R" in text
+    assert "  vetoed: 1 closed · average -1.00R · profit factor n/a · 0 won · max drawdown 1.0R" in text
+    assert "  no review: 1 closed · average -1.00R" in text
+    assert "4 closed is too few to judge (at least 50 are needed)" in text
     assert "Awaiting funding: 1" in text
-    assert "Unresolved: 1" in text
-    assert "Cancelled: 1" in text
-    assert "2 results is too few" in text
+    assert "Unresolved: 1" in text and "Cancelled: 1" in text
+    assert "4h closes: 12 done, 3 missed" in text
     assert "Don't use these to choose or change a strategy." in text
     assert "Not financial advice." in text
-    assert "All: no results yet" in stats_text([])
-    assert COIN not in text
+    assert "B-1h" not in text  # an unlabelled signal isn't counted
+    assert "No closed signals yet." in stats_text([])
+
+
+def test_t6_also_shows_its_portfolio_drawdown() -> None:
+    t6 = {"setup": Setup("T6", "30d-2.5atr-top20", "single"), "plan": {"weight": 0.14}}
+    signals = [closed(1, -1.0, 1, **t6), closed(2, -1.0, 2, **t6), closed(3, 2.0, 3, **t6)]
+    text = stats_text(signals)
+    # Risking 0.5% would need more than the 14% weight allows, so it risks
+    # 14% x the 1% stop distance = 0.14% instead.
+    share = min(0.005, 0.14 * 1.0 / 100.0)
+    expected = 1 - (1 - share) ** 2
+    assert f"  portfolio record max drawdown: {expected:.1%}" in text
+    assert "portfolio record" not in stats_text([closed(4, 1.0, **{"setup": Setup("H3", "x", "single")})])

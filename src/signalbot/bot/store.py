@@ -285,6 +285,54 @@ class Store:
             row.decision, row.confidence, row.reason, tuple(row.sources), row.details,
         )
 
+    def decisions(self) -> dict[str, str | None]:
+        """Each reviewed signal's decision: CONFIRM, VETO or None (no review)."""
+        query = select(reviews.c.signal_id, reviews.c.decision)
+        with self.engine.connect() as connection:
+            return {row.signal_id: row.decision for row in connection.execute(query)}
+
+    # --- scans and uptime -------------------------------------------------
+
+    def record_scan(self, slot: datetime, status: str, detail: str, now: datetime) -> bool:
+        """Saved once for each 4h close, and never changed."""
+        with self.engine.begin() as connection:
+            if connection.execute(select(scan_runs.c.slot).where(scan_runs.c.slot == slot)).first():
+                return False
+            connection.execute(
+                insert(scan_runs).values(slot=slot, status=status, detail=detail, recorded_at=now)
+            )
+        return True
+
+    def last_scan_slot(self) -> datetime | None:
+        with self.engine.connect() as connection:
+            return connection.scalar(select(func.max(scan_runs.c.slot)))
+
+    def scan_counts(self) -> dict[str, int]:
+        query = select(scan_runs.c.status, func.count()).group_by(scan_runs.c.status)
+        with self.engine.connect() as connection:
+            return {status: count for status, count in connection.execute(query)}
+
+    def start_uptime(self, now: datetime) -> int:
+        with self.engine.begin() as connection:
+            found = connection.execute(insert(uptime).values(started_at=now, last_seen=now))
+            return found.inserted_primary_key[0]
+
+    def touch_uptime(self, run: int, now: datetime) -> None:
+        with self.engine.begin() as connection:
+            connection.execute(update(uptime).where(uptime.c.id == run).values(last_seen=now))
+
+    def uptime_share(self, now: datetime) -> float | None:
+        """The share of time the bot was running since it first started."""
+        with self.engine.connect() as connection:
+            rows = connection.execute(select(uptime.c.started_at, uptime.c.last_seen)).all()
+        if not rows:
+            return None
+        first = min(row.started_at for row in rows)
+        if now <= first:
+            return None
+        running = sum((row.last_seen - row.started_at).total_seconds() for row in rows)
+        return min(1.0, running / (now - first).total_seconds())
+
     def reviews_used(self, since: datetime) -> int:
         """How many times claude was run since this time, including failures."""
         query = select(reviews.c.details).where(reviews.c.requested_at >= since)

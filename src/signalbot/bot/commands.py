@@ -139,7 +139,12 @@ class Commands:
         return labelled("\n".join(lines), True)[: MAX_MESSAGE // 2]
 
     async def _stats(self) -> str:
-        return labelled(stats_text(self._store.signals()), True)
+        store = self._store
+        text = stats_text(store.signals(), store.decisions(), store.scan_counts())
+        share = store.uptime_share(self._now())
+        if share is not None:
+            text += f"\nBot running {share:.0%} of the time since it first started."
+        return labelled(text, True)
 
 
 def _describe(stored: StoredSignal) -> list[str]:
