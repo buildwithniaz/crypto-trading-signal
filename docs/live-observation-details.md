@@ -1,5 +1,24 @@
 # Live observation: details decided while building
 
+## Observation started
+
+**2026-12-03 20:08:21 UTC (2026-12-04 02:08 Dhaka time).** The user approved it on 4
+December 2026. The bot started with scanning on for H3, H3-fast and T6, and Opus
+reviews on, with at most 10 a day.
+
+- **Config commit:** `e25d253`. Research code fingerprint: `00ef2dcc5b77`. Plan
+  SHA-256: `deea8bac9e16…`. Review prompt SHA-256: `99413744c2da…`. Review model:
+  `claude-opus-5-5`.
+- **First 4h close:** 2026-12-03 20:00 UTC was recorded as missed, because the bot
+  started at 20:08 UTC, after the 150-second limit. The first scan is 2026-12-04
+  00:00 UTC.
+- **First T6 rebalance:** Monday 2026-12-07 00:00 UTC (06:00 Dhaka time).
+- **Earliest end:** after 13 weeks (2027-03-04 20:08 UTC), and only once each strategy
+  has 50 closed trades. **Hard stop:** 26 weeks (2027-06-03 20:08 UTC). With fewer than
+  50 closed trades by then, the result is inconclusive.
+- **The claude Pro login expires on 2026-12-31.** Until the user signs in again, every
+  review is saved as "no review". This doesn't change any rule.
+
 These details were decided while building the code, **before observation started**.
 They don't change any rule in [live-observation-plan.md](live-observation-plan.md),
 which was committed by itself first (`d22b7bf`). They're fixed from now on, like the
