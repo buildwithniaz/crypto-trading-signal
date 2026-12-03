@@ -57,6 +57,10 @@ class Candidate:
     # For estimating slippage, as in the backtester. None if unknown.
     past_atr: float | None  # 15m ATR / close
     past_volume: float | None  # median dollar volume per 15m bar over 24 hours
+    # Only for portfolios, such as T6: its weight, watchlist rank and score.
+    weight: float | None = None
+    rank: int | None = None
+    score: float | None = None
 
 
 @dataclass(frozen=True)
