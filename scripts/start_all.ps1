@@ -63,7 +63,8 @@ foreach ($program in $windows.Keys) {
         Write-Host "The $program is already running."
         continue
     }
-    $script = "`$Host.UI.RawUI.WindowTitle = '$title'; Set-Location '$root'; uv run signalbot $command"
+    # The output is also saved, so a failure can be read after the window closes.
+    $script = "`$Host.UI.RawUI.WindowTitle = '$title'; Set-Location '$root'; uv run signalbot $command *>&1 | Tee-Object -FilePath 'logs\$program-window.log'"
     Start-Process pwsh -ArgumentList '-NoProfile', '-NoExit', '-Command', $script
     Write-Host "Started the $program in its own window ($title)."
 }
