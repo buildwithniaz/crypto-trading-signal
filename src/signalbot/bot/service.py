@@ -39,6 +39,7 @@ from signalbot.timeutils import TIMEFRAMES, floor_time
 log = logging.getLogger(__name__)
 
 SLOT = TIMEFRAMES["15m"]
+SCAN_EVERY = timedelta(hours=4)
 # Wait this long for every coin's newest candle. After that, scan anyway: coins
 # without it are left out.
 CANDLE_WAIT = timedelta(minutes=2)
@@ -100,7 +101,8 @@ class ScanSchedule:
             return
         now = self._clock.now()
         slot = floor_time(now, SLOT)
-        if slot == self._last:
+        # H3, H3-fast and T6 only use 4h closes (T6's Monday rebalance is one too).
+        if slot == self._last or slot != floor_time(now, SCAN_EVERY):
             return
         resumed = self._store.setting("resumed_at")
         if resumed is not None and slot <= datetime.fromisoformat(resumed):

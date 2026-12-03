@@ -22,7 +22,8 @@ from signalbot.setups.library import STRATEGIES
 
 BTC, COIN = "BTC/USDT:USDT", "A/USDT:USDT"
 CONFIG = load_config()
-VARIANTS = CONFIG.telegram.variants
+# The first variant of each strategy, as the bot used before live observation.
+VARIANTS = {name: item.variants[0].name for name, item in STRATEGIES.items()}
 
 
 @pytest.fixture(scope="module")

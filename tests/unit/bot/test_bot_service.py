@@ -317,12 +317,15 @@ async def test_a_failed_summary_waits_before_trying_again() -> None:
 
 # --- scan times -------------------------------------------------------------------
 
+# T0 is 14:00 UTC, which isn't a 4h close. Scans only happen at 4h closes.
+CLOSE = T0 + timedelta(hours=2)
+
 
 class Scans:
     def __init__(self, *, on: bool = True, ready: bool = True) -> None:
-        self.store, self.local = make_store(), Clock(T0 + MINUTE)
+        self.store, self.local = make_store(), Clock(CLOSE + MINUTE)
         self.ready = ready
-        self.decision = T0
+        self.decision = CLOSE
         self.scans = 0
         self.published: list[ScanResult] = []
 
@@ -353,20 +356,20 @@ async def test_each_close_is_scanned_once() -> None:
     for _ in range(3):
         await scans.schedule.check()
     assert scans.scans == len(scans.published) == 1
-    assert "2026-12-10 14:00 UTC" in scans.store.setting("last_scan")
+    assert "2026-12-10 16:00 UTC" in scans.store.setting("last_scan")
 
 
 async def test_nothing_is_scanned_while_off_paused_or_without_exchange_time() -> None:
     off, paused, unsynced = Scans(on=False), Scans(), Scans()
     for scans in (off, paused):
         await scans.clock.sync()
-    paused.store.save_setting("paused", True, T0)
+    paused.store.save_setting("paused", True, CLOSE)
     for scans in (off, paused, unsynced):
         await scans.schedule.check()
         assert scans.scans == 0
     # A close that was missed while paused isn't scanned after /resume.
-    paused.store.save_setting("paused", False, T0)
-    paused.store.save_setting("resumed_at", (T0 + 30 * timedelta(seconds=1)).isoformat(), T0)
+    paused.store.save_setting("paused", False, CLOSE)
+    paused.store.save_setting("resumed_at", (CLOSE + 30 * timedelta(seconds=1)).isoformat(), CLOSE)
     await paused.schedule.check()
     assert paused.scans == 0
 
@@ -384,7 +387,7 @@ async def test_it_waits_for_the_collector_but_not_for_too_long() -> None:
     await scans.clock.sync()
     await scans.schedule.check()
     assert scans.scans == 0
-    scans.local.time = T0 + 2 * MINUTE
+    scans.local.time = CLOSE + 2 * MINUTE
     await scans.schedule.check()
     assert scans.scans == 1
 
@@ -392,7 +395,7 @@ async def test_it_waits_for_the_collector_but_not_for_too_long() -> None:
 async def test_a_late_start_waits_for_the_next_close() -> None:
     scans = Scans()
     await scans.clock.sync()
-    scans.local.time = T0 + 3 * MINUTE
+    scans.local.time = CLOSE + 3 * MINUTE
     await scans.schedule.check()
     assert scans.scans == 0
 
@@ -400,11 +403,23 @@ async def test_a_late_start_waits_for_the_next_close() -> None:
 async def test_a_scan_of_another_time_is_never_published() -> None:
     scans = Scans()
     await scans.clock.sync()
-    scans.decision = T0 + 15 * MINUTE
+    scans.decision = CLOSE + 15 * MINUTE
     await scans.schedule.check()
     assert scans.scans == 1
     assert scans.published == []
     assert "failed" in scans.store.setting("last_scan")
+
+
+async def test_scans_only_happen_at_4h_closes() -> None:
+    scans = Scans()
+    scans.local.time = T0 + MINUTE  # 14:01, after a 15m close but not a 4h one
+    await scans.clock.sync()
+    await scans.schedule.check()
+    assert scans.scans == 0
+    scans.local.time = CLOSE + MINUTE
+    await scans.clock.sync()
+    await scans.schedule.check()
+    assert scans.scans == 1
 
 
 async def test_errors_do_not_stop_the_bot_but_losing_the_lock_does() -> None:

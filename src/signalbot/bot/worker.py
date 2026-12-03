@@ -14,14 +14,19 @@ from datetime import datetime
 from typing import Literal
 
 from pydantic import TypeAdapter
+from sqlalchemy import Engine
 
+from signalbot.bot.data import load_ranked
+from signalbot.collector.freshness import watchlist_is_fresh
 from signalbot.config import PROJECT_ROOT, AppConfig, ResearchDatabaseSettings
 from signalbot.db.readonly import require_research_login
 from signalbot.db.session import make_engine
 from signalbot.exchange.client import PublicExchange
 from signalbot.logging_setup import setup_logging
 from signalbot.scanner.market_view import MarketView, live_market_view
-from signalbot.scanner.scan import ScanResult, scan_live_one_by_one
+from signalbot.timeutils import TIMEFRAMES, floor_time
+from signalbot.scanner.live_scan import scan_trends_live
+from signalbot.scanner.scan import ScanResult
 
 log = logging.getLogger(__name__)
 
@@ -82,6 +87,20 @@ async def _exchange_time(config: AppConfig) -> datetime:
         return await exchange.server_time()
 
 
+def _scan(engine: Engine, config: AppConfig, exchange: str, now: datetime) -> ScanResult:
+    """Every strategy under observation. A stale watchlist means no signals."""
+    decision_time = floor_time(now, TIMEFRAMES["15m"])
+    saved = load_ranked(engine, exchange)
+    if saved is None:
+        return ScanResult(decision_time, skipped={"all": "no watchlist"})
+    as_of, ranked = saved
+    if not watchlist_is_fresh(as_of, config.freshness, now):
+        return ScanResult(decision_time, skipped={"all": "the watchlist is old"})
+    return scan_trends_live(
+        engine, config, exchange, now, ranked, config.telegram.strategies
+    )
+
+
 def run_worker(job: Job, config: AppConfig) -> int:
     """Runs inside the worker process."""
     # On Windows, a stopped launcher may leave its Python process running, so
@@ -98,9 +117,7 @@ def run_worker(job: Job, config: AppConfig) -> int:
         exchange = config.exchange.primary
         now = asyncio.run(_exchange_time(config))
         if job == "scan":
-            found = scan_live_one_by_one(
-                engine, config, exchange, now, config.telegram.variants
-            )
+            found = _scan(engine, config, exchange, now)
             output = SCAN.dump_json(found)
         else:
             output = VIEW.dump_json(live_market_view(engine, config, exchange, now))

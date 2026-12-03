@@ -165,8 +165,8 @@ class TelegramConfig(_Section):
     # "off" is the only choice until the optional Claude review is built.
     review: Literal["off"]
     log_file: Path
-    # The variant each strategy uses. Any strategy not listed isn't scanned.
-    variants: dict[str, str]
+    # The strategies under live observation. Any strategy not listed isn't scanned.
+    strategies: list[Literal["H3", "H3-fast", "T6"]]
     approved: list[ApprovedSetup]
 
 

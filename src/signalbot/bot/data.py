@@ -17,6 +17,31 @@ from signalbot.exchange.client import CandleData
 from signalbot.timeutils import TIMEFRAMES
 
 
+def load_ranked(
+    engine: Engine, exchange: str
+) -> tuple[datetime, list[tuple[str, int | None]]] | None:
+    """The latest watchlist, with each coin's rank. None if there isn't one.
+
+    Coins added without a rank, such as TAO, SOL, LINK and SUI, have None.
+    """
+    latest = (
+        select(UniverseSnapshot.id, UniverseSnapshot.as_of)
+        .where(UniverseSnapshot.exchange == exchange)
+        .order_by(UniverseSnapshot.as_of.desc(), UniverseSnapshot.id.desc())
+        .limit(1)
+    )
+    with engine.connect() as connection:
+        snapshot = connection.execute(latest).first()
+        if snapshot is None:
+            return None
+        rows = connection.execute(
+            select(UniverseMember.symbol, UniverseMember.rank)
+            .where(UniverseMember.snapshot_id == snapshot.id)
+            .order_by(UniverseMember.rank.nulls_last(), UniverseMember.symbol)
+        )
+        return snapshot.as_of, [(row.symbol, row.rank) for row in rows]
+
+
 @dataclass(frozen=True)
 class CollectorRun:
     started_at: datetime
@@ -43,22 +68,10 @@ class MarketData:
         self._newest = _Newest(engine)
 
     def watchlist(self) -> tuple[datetime, list[str]] | None:
-        latest = (
-            select(UniverseSnapshot.id, UniverseSnapshot.as_of)
-            .where(UniverseSnapshot.exchange == self._exchange)
-            .order_by(UniverseSnapshot.as_of.desc(), UniverseSnapshot.id.desc())
-            .limit(1)
-        )
-        with self._engine.connect() as connection:
-            snapshot = connection.execute(latest).first()
-            if snapshot is None:
-                return None
-            symbols = connection.scalars(
-                select(UniverseMember.symbol)
-                .where(UniverseMember.snapshot_id == snapshot.id)
-                .order_by(UniverseMember.rank.nulls_last(), UniverseMember.symbol)
-            )
-            return snapshot.as_of, list(symbols)
+        saved = load_ranked(self._engine, self._exchange)
+        if saved is None:
+            return None
+        return saved[0], [symbol for symbol, _ in saved[1]]
 
     def freshness(self, now: datetime) -> FreshnessSummary:
         saved = self.watchlist()
