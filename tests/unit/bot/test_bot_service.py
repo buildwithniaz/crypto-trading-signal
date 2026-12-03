@@ -104,7 +104,8 @@ async def test_help_lists_every_command() -> None:
     text = await bot.command("help")
     for name in ("help", "status", "open", "stats", "pause", "resume"):
         assert f"/{name}" in text
-    assert "Do not trade them." in text
+    assert "for observation only" in text
+    assert "no buying or selling" in text
     assert set(bot.commands.replies) == {
         "help", "status", "open", "stats", "pause", "resume",
     }

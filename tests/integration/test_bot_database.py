@@ -52,7 +52,7 @@ EXCHANGE = "binanceusdm"
 COINS = ("BTC/USDT:USDT", "SOL/USDT:USDT")
 T0 = datetime(2026, 12, 10, 14, 0, tzinfo=UTC)
 M15 = timedelta(minutes=15)
-LABEL = "🧪 TEST — NOT VALIDATED, DO NOT TRADE"
+LABEL = "🔭 LIVE SIGNAL — OBSERVE ONLY"
 
 
 def _drop(engine: Engine, name: str) -> None:

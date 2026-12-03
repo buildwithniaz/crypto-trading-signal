@@ -25,7 +25,7 @@ from bot_helpers import (
 )
 from telegram.error import NetworkError, TimedOut
 
-from signalbot.bot.labels import TEST_LABEL, LabelGate
+from signalbot.bot.labels import LABEL, LabelGate
 from signalbot.bot.model import Event, Message, MessageStatus, Status
 from signalbot.bot.promotion import Setup
 from signalbot.bot.sender import MAX_ATTEMPTS, Sender, TelegramTransport
@@ -279,12 +279,12 @@ class ApprovingGate(LabelGate):
 
 
 def remove_label(text: str) -> str:
-    return text.removeprefix(f"{TEST_LABEL}\n")
+    return text.removeprefix(f"{LABEL}\n")
 
 
 @pytest.mark.parametrize(
     "change",
-    [remove_label, lambda text: remove_label(text) + f"\n{TEST_LABEL}"],
+    [remove_label, lambda text: remove_label(text) + f"\n{LABEL}"],
     ids=["missing", "not first"],
 )
 async def test_a_signal_without_its_label_is_never_sent(change: Callable[[str], str]) -> None:
@@ -304,15 +304,15 @@ async def test_other_messages_about_test_signals_need_it_too(kind: str) -> None:
     signal = make_signal()
     store.add_signal(signal, Status.WAITING, T0)
     store.queue(Message("bad", kind, "No label", signal.id), T0)
-    store.queue(Message("good", kind, f"{TEST_LABEL}\nText", signal.id), T0)
+    store.queue(Message("good", kind, f"{LABEL}\nText", signal.id), T0)
     await sender.flush()
-    assert [item["text"] for item in telegram.sent] == [f"{TEST_LABEL}\nText"]
+    assert [item["text"] for item in telegram.sent] == [f"{LABEL}\nText"]
 
 
 async def test_unknown_kinds_and_signals_are_blocked() -> None:
     store, telegram, sender, _ = setup()
-    store.queue(Message("a", "signal", f"{TEST_LABEL}\nNo signal"), T0)
-    store.queue(Message("b", "something", f"{TEST_LABEL}\nUnknown kind"), T0)
+    store.queue(Message("a", "signal", f"{LABEL}\nNo signal"), T0)
+    store.queue(Message("b", "something", f"{LABEL}\nUnknown kind"), T0)
     await sender.flush()
     assert telegram.sent == []
 
@@ -327,13 +327,13 @@ async def test_a_signal_sent_as_a_test_keeps_its_label_if_approved_later() -> No
     update = update_message(signal, event, "Entry reached", [], needs_label=False)
     store.queue(update, T0)
     assert await sender.deliver(update.key) == MessageStatus.SENT
-    assert [item["text"].split("\n")[0] for item in telegram.sent] == [TEST_LABEL]
+    assert [item["text"].split("\n")[0] for item in telegram.sent] == [LABEL]
 
 
 async def test_only_an_approved_setup_can_be_sent_without_it() -> None:
     signal = make_signal(labelled=False)
     message = signal_message(signal, "SOL", [])
-    assert TEST_LABEL not in message.text
+    assert LABEL not in message.text
     for gate, expected in (
         (GATE, MessageStatus.FAILED),
         (ApprovingGate(), MessageStatus.SENT),

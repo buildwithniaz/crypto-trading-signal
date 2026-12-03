@@ -55,7 +55,7 @@ def stats_text(signals: Iterable[StoredSignal]) -> str:
     everything = [value for group in values.values() for value in group]
 
     lines = [
-        "Test signal results (paper only, not real trades)",
+        "Observed signal results (no real trades or money)",
         _line("All", results(everything)),
         *(_line(name, results(values[name])) for name in sorted(values)),
         f"Open: {counts[Status.OPEN]} · Waiting: {counts[Status.WAITING]}",

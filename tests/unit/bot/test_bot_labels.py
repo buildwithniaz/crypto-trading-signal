@@ -9,7 +9,7 @@ from typing import Any
 
 import pytest
 
-from signalbot.bot.labels import TEST_LABEL, LabelGate, current_settings, has_label
+from signalbot.bot.labels import LABEL, LabelGate, current_settings, has_label
 from signalbot.bot.promotion import PROMOTIONS, RULE_SETS, RuleSet, Setup
 from signalbot.config import AppConfig, load_config
 from signalbot.setups.library import STRATEGIES
@@ -121,9 +121,9 @@ def test_unknown_and_future_setups_are_labelled() -> None:
 
 
 def test_the_label_is_exactly_what_the_user_chose() -> None:
-    assert TEST_LABEL == "🧪 TEST — NOT VALIDATED, DO NOT TRADE"
-    assert has_label(f"{TEST_LABEL}\nrest")
-    for text in ("", "rest", f"rest\n{TEST_LABEL}", f"{TEST_LABEL}!", f" {TEST_LABEL}"):
+    assert LABEL == "🔭 LIVE SIGNAL — OBSERVE ONLY"
+    assert has_label(f"{LABEL}\nrest")
+    for text in ("", "rest", f"rest\n{LABEL}", f"{LABEL}!", f" {LABEL}"):
         assert not has_label(text)
 
 

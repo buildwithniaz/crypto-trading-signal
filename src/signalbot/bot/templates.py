@@ -8,7 +8,7 @@ import math
 from collections.abc import Sequence
 from datetime import datetime, timedelta
 
-from signalbot.bot.labels import TEST_LABEL
+from signalbot.bot.labels import LABEL
 from signalbot.bot.model import DISCLAIMER, Event, Message, Signal
 
 # An update sent this long after its event is marked as late.
@@ -37,7 +37,7 @@ def duration_text(value: timedelta) -> str:
 
 
 def labelled(text: str, needed: bool) -> str:
-    return f"{TEST_LABEL}\n{text}" if needed else text
+    return f"{LABEL}\n{text}" if needed else text
 
 
 def signal_key(signal_id: str) -> str:
@@ -47,6 +47,7 @@ def signal_key(signal_id: str) -> str:
 def signal_message(signal: Signal, headline: str, levels: Sequence[str]) -> Message:
     lines = [
         headline,
+        "Observation only: no buying or selling, and no real money.",
         f"Development test: {signal.result}",
         f"Timeframe: {signal.timeframe} · Regime: {signal.regime}",
         *levels,

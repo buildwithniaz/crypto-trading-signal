@@ -17,7 +17,7 @@ from bot_helpers import (
 )
 from telegram.error import TimedOut
 
-from signalbot.bot.labels import TEST_LABEL, has_label
+from signalbot.bot.labels import LABEL, has_label
 from signalbot.bot.model import Signal, Status
 from signalbot.bot.publisher import DEVELOPMENT_RESULTS, Publisher, make_plan
 from signalbot.bot.review import NoReview, Review, Reviewer, make_reviewer
@@ -128,7 +128,7 @@ async def test_a_sent_signal_is_complete_and_waits_for_entry() -> None:
     assert stored.signal.id == "T-20261210-1400-SOL-B1H"
     text = setup.texts[0]
     for part in (
-        TEST_LABEL,
+        LABEL,
         "SOL/USDT:USDT perp · LONG · B-1h immediate-1.5R",
         "Development test: REJECTED (-0.096R)",
         "Timeframe: 1h · Regime: RANGE",

@@ -14,7 +14,7 @@ from bot_helpers import (
     make_store,
 )
 
-from signalbot.bot.labels import TEST_LABEL, has_label
+from signalbot.bot.labels import LABEL, has_label
 from signalbot.bot.model import MAX_MESSAGE, Event, Message, MessageStatus, Signal, Status
 from signalbot.bot.promotion import Setup
 from signalbot.bot.sender import Sender, TelegramTransport
@@ -39,8 +39,9 @@ PORTFOLIO = make_signal(
 def test_a_signal_has_everything_the_user_asked_for() -> None:
     message = signal_message(make_signal(), "SOL LONG", ["Stop: 98 (-1R)"])
     assert message.text.split("\n") == [
-        TEST_LABEL,
+        LABEL,
         "SOL LONG",
+        "Observation only: no buying or selling, and no real money.",
         "Development test: REJECTED (-0.096R)",
         "Timeframe: 1h · Regime: RANGE",
         "Stop: 98 (-1R)",

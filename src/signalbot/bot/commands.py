@@ -25,12 +25,13 @@ log = logging.getLogger(__name__)
 HELP = """Commands:
 /help - show this list
 /status - bot, collector and data freshness
-/open - waiting and open test signals
-/stats - test signal results
+/open - waiting and open signals
+/stats - signal results
 /pause - stop new signals and summaries (open signals still get updates)
 /resume - start them again (missed signals are never sent)
 
-No strategy has passed testing. Every signal is a test. Do not trade them.
+No strategy has passed testing. Every signal is for observation only:
+no buying or selling, and no real money.
 This bot never places orders. Not financial advice."""
 
 

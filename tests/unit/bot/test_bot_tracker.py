@@ -9,7 +9,7 @@ from bot_helpers import COIN, MINUTE, T0, make_gate, make_signal, make_store
 from bot_prices import FakeExchange, quarter
 
 from signalbot.backtest.costs import MAX_SLIPPAGE
-from signalbot.bot.labels import TEST_LABEL, has_label
+from signalbot.bot.labels import LABEL, has_label
 from signalbot.bot.model import Message, MessageStatus, Signal, Status, StoredSignal
 from signalbot.bot.prices import PriceFeed
 from signalbot.bot.promotion import Setup
@@ -352,7 +352,7 @@ async def test_exits_while_the_bot_was_off_are_found_in_order_and_marked_late() 
     assert (await world.tick(later)).status == Status.CLOSED
     assert world.state.exit_reason == "stop"
     text = world.updates[-1]
-    assert text.startswith(f"{TEST_LABEL}\nLATE UPDATE: 🛑 Stop reached")
+    assert text.startswith(f"{LABEL}\nLATE UPDATE: 🛑 Stop reached")
     assert "Time: 2026-12-10 14:21 UTC" in text
     assert "Verified: 2026-12-10 15:00 UTC" in text
 

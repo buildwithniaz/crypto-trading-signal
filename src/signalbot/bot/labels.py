@@ -1,4 +1,4 @@
-"""Decides whether a setup's messages need the test label.
+"""Decides whether a setup's messages need the observe-only label.
 
 They do, unless the config approves the setup AND its promotion record passes.
 Any error keeps the label.
@@ -22,7 +22,7 @@ from signalbot.version import rules_fingerprint
 
 log = logging.getLogger(__name__)
 
-TEST_LABEL = "🧪 TEST — NOT VALIDATED, DO NOT TRADE"
+LABEL = "🔭 LIVE SIGNAL — OBSERVE ONLY"
 
 
 def current_settings(config: AppConfig) -> str:
@@ -87,4 +87,4 @@ class LabelGate:
 
 def has_label(text: str) -> bool:
     """The label must be the whole first line, so it can't be missed."""
-    return text.split("\n", 1)[0] == TEST_LABEL
+    return text.split("\n", 1)[0] == LABEL
