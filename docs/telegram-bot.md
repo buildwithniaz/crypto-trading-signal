@@ -165,6 +165,24 @@ Steps 1 and 2 below are done (see Status).
 
 ## Running it
 
+**One click (4 December 2026):** on the desktop, "Start Crypto Bot" and "Stop Crypto Bot"
+run `scripts/start_all.ps1` and `scripts/stop_all.ps1`. Both were tested.
+
+- **Start:** waits for Docker (starting Docker Desktop if needed), runs `docker compose
+  up -d --wait`, then opens the collector and the bot, each in its own window. A program
+  that's already running isn't started again.
+- **Stop:** asks the bot and the collector to stop by creating a request file in `logs/`.
+  The bot waits for any message being sent, and the collector stops at its next sleep,
+  never mid-update. Then `docker compose stop`, and a check that the database log says
+  it shut down cleanly. If something is still running after 3 minutes, it asks before
+  forcing it.
+- **Startup retry:** if Telegram can't be reached when the bot starts, it retries for
+  about 30 minutes. A refused token still stops it at once.
+- **A stopped collector's maintenance** is logged as failed (`CancelledError`). This is
+  expected. Saved data is kept, and maintenance runs again at the next start.
+
+**By hand:**
+
 Run the collector and the bot in separate terminals:
 
 ```powershell
