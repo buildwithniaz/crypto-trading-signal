@@ -129,6 +129,8 @@ price_max_difference = 0.01
 review = "off"
 # Not on PATH on this PC, so its path is given. "~" is the home folder.
 review_command = "~/.local/bin/claude.exe"
+# Opus, fixed for the whole observation (the user's decision, 4 December 2026).
+review_model = "claude-opus-5-5"
 review_daily_limit = 10
 review_timeout_seconds = 240
 review_concurrency = 2

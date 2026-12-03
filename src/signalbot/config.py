@@ -165,6 +165,8 @@ class TelegramConfig(_Section):
     # Claude's review, using the user's Pro login. Fixed in docs/live-observation-plan.md.
     review: Literal["off", "claude"]
     review_command: Path
+    # Fixed for the whole observation. Changing it would start a new observation.
+    review_model: Literal["claude-opus-5-5"]
     review_daily_limit: int = Field(ge=0, le=10)
     review_timeout_seconds: int = Field(gt=0, le=240)
     review_concurrency: int = Field(ge=1, le=2)

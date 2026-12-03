@@ -45,6 +45,10 @@ rules themselves.
 - **Output:** claude runs with `--output-format stream-json --verbose`. The answer is
   only used if the run says it didn't use an API key (`apiKeySource` is `none`) and
   ended in success.
+- **Model: Opus (`claude-opus-5-5`), fixed for the whole observation.** The user
+  decided this on 4 December 2026. The command passes `--model claude-opus-5-5`, and
+  an answer from any other model is saved as "no review". The config only allows
+  this model. Changing it would end the observation, and a new one would start.
 - **What claude sees:** only the coin, direction, strategy, timeframe, signal time, price
   and stop, as JSON after the fixed prompt.
 - **The daily limit** counts every time claude is run since 00:00 UTC, including

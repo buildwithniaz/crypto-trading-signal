@@ -175,6 +175,7 @@ class ClaudeReviewer:
         prompt: str | None = None,
     ) -> None:
         self._exe = str(config.review_command.expanduser())
+        self._model = config.review_model
         self._limit = config.review_daily_limit
         self._timeout = config.review_timeout_seconds
         self._semaphore = asyncio.Semaphore(config.review_concurrency)
@@ -189,6 +190,7 @@ class ClaudeReviewer:
             "-p",
             "--output-format", "stream-json",
             "--verbose",
+            "--model", self._model,
             "--json-schema", json.dumps(SCHEMA, separators=(",", ":")),
             "--tools", "WebSearch,WebFetch",
             "--allowedTools", "WebSearch", "WebFetch",
@@ -251,7 +253,7 @@ class ClaudeReviewer:
                 return self._failed(started, f"error ({type(error).__name__})")
             details = {"called": True, "output_sha256": hashlib.sha256(output).hexdigest()}
             try:
-                answer, info = parse_output(output)
+                answer, info = parse_output(output, self._model)
             except (ValueError, ValidationError) as error:
                 why = "invalid answer" if code == 0 else f"exit code {code}"
                 log.warning("%s: review failed: %s", signal.id, type(error).__name__)
@@ -275,7 +277,7 @@ class ClaudeReviewer:
         )
 
 
-def parse_output(output: bytes) -> tuple[Answer, dict[str, Any]]:
+def parse_output(output: bytes, model: str | None = None) -> tuple[Answer, dict[str, Any]]:
     """The answer from claude's stream-json output, and safe details about the run.
 
     The run must say it isn't using an API key, and must end in success.
@@ -287,6 +289,8 @@ def parse_output(output: bytes) -> tuple[Answer, dict[str, Any]]:
         raise ValueError("incomplete output")
     if init.get("apiKeySource", "none") != "none":
         raise ValueError("an API key was used")
+    if model is not None and init.get("model") != model:
+        raise ValueError("another model answered")
     if result.get("is_error") or result.get("subtype") != "success":
         raise ValueError("the run failed")
     structured = result.get("structured_output")

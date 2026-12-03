@@ -90,9 +90,11 @@ def test_review_settings_are_as_pre_registered() -> None:
     assert telegram.review_timeout_seconds == 240
     assert telegram.review_concurrency == 2
     assert telegram.review_command.name == "claude.exe"
+    assert telegram.review_model == "claude-opus-5-5"
     raw = load_config().model_dump()
     for name, value in (("review", "api"), ("review_daily_limit", 11),
-                        ("review_timeout_seconds", 241), ("review_concurrency", 3)):
+                        ("review_timeout_seconds", 241), ("review_concurrency", 3),
+                        ("review_model", "claude-sonnet-5-5")):
         changed = {**raw, "telegram": {**raw["telegram"], name: value}}
         with pytest.raises(ValidationError):
             AppConfig.model_validate(changed)

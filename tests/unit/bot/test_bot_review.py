@@ -26,13 +26,16 @@ CONFIG = load_config().telegram
 SIGNED_IN = {"loggedIn": True, "authMethod": "claude.ai", "apiProvider": "firstParty"}
 
 
-def stream(answer: Any = None, *, key: str = "none", ok: bool = True, raw: str | None = None) -> bytes:
+def stream(
+    answer: Any = None, *, key: str = "none", ok: bool = True, raw: str | None = None,
+    model: str = "claude-opus-5-5",
+) -> bytes:
     """What `claude -p --output-format stream-json --verbose` prints."""
     answer = answer or {
         "decision": "CONFIRM", "confidence": 70, "reason": "Nothing found.", "sources": ["a"],
     }
     lines = [
-        {"type": "system", "subtype": "init", "apiKeySource": key, "model": "made-up-model"},
+        {"type": "system", "subtype": "init", "apiKeySource": key, "model": model},
         {"type": "assistant", "message": {"content": "thinking"}},
         {
             "type": "result",
@@ -100,6 +103,7 @@ def test_the_command_can_only_search_the_web() -> None:
     assert command[command.index("--permission-mode") + 1] == "dontAsk"
     assert command[command.index("--setting-sources") + 1] == ""
     assert command[command.index("--mcp-config") + 1] == '{"mcpServers":{}}'
+    assert command[command.index("--model") + 1] == "claude-opus-5-5"
     for flag in ("-p", "--strict-mcp-config", "--no-session-persistence", "--verbose"):
         assert flag in command
     assert command[command.index("--output-format") + 1] == "stream-json"
@@ -128,7 +132,7 @@ async def test_a_review_sends_the_prompt_then_the_signal_as_data() -> None:
     assert (review.decision, review.confidence, review.reason) == ("CONFIRM", 70, "Nothing found.")
     assert review.sources == ("a",)
     assert review.prompt_sha256 == prompt_hash(prompt_text())
-    assert review.details["model"] == "made-up-model" and review.details["called"]
+    assert review.details["model"] == "claude-opus-5-5" and review.details["called"]
     call = fake.reviews[0]
     stdin = call["stdin"].decode()
     assert stdin.startswith(prompt_text())
@@ -171,6 +175,7 @@ async def test_no_prompt_is_sent_without_a_pro_login(status: Any, why: str) -> N
     "output",
     [
         stream(key="ANTHROPIC_API_KEY"),
+        stream(model="claude-sonnet-5-5"),
         stream(ok=False),
         stream({"decision": "MAYBE", "confidence": 50, "reason": "x", "sources": []}),
         stream({"decision": "VETO", "confidence": 101, "reason": "x", "sources": []}),
