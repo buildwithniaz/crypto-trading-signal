@@ -44,6 +44,11 @@ def signal_key(signal_id: str) -> str:
     return f"signal:{signal_id}"
 
 
+def original_key(signal: Signal) -> str:
+    """The message a signal's updates reply to."""
+    return signal.message_key or signal_key(signal.id)
+
+
 def signal_message(signal: Signal, headline: str, levels: Sequence[str]) -> Message:
     lines = [
         headline,
@@ -93,5 +98,5 @@ def update_message(
         kind="update",
         text=labelled("\n".join(text), signal.labelled or needs_label),
         signal_id=signal.id,
-        reply_to=signal_key(signal.id),
+        reply_to=original_key(signal),
     )

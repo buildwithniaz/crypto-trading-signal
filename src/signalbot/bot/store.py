@@ -89,6 +89,7 @@ signals = Table(
     Column("reason", Text),
     Column("created_at", UtcDateTime, nullable=False),
     Column("updated_at", UtcDateTime, nullable=False),
+    Column("message_key", Text),
     UniqueConstraint("strategy", "subject", "decision_time"),
 )
 signal_events = Table(
@@ -131,6 +132,36 @@ send_attempts = Table(
     Column("outcome", Text),
     # Only the error's type. Some Telegram errors include the token.
     Column("error", Text),
+)
+reviews = Table(
+    "reviews",
+    metadata,
+    Column("id", Integer, primary_key=True),
+    Column("signal_id", Text, ForeignKey("bot.signals.id"), nullable=False, unique=True),
+    Column("requested_at", UtcDateTime, nullable=False),
+    Column("finished_at", UtcDateTime, nullable=False),
+    Column("status", Text, nullable=False),
+    Column("decision", Text),
+    Column("confidence", Integer),
+    Column("reason", Text),
+    Column("sources", JSON_TYPE, nullable=False),
+    Column("prompt_sha256", Text, nullable=False),
+    Column("details", JSON_TYPE, nullable=False),
+)
+scan_runs = Table(
+    "scan_runs",
+    metadata,
+    Column("slot", UtcDateTime, primary_key=True),
+    Column("status", Text, nullable=False),
+    Column("detail", Text, nullable=False),
+    Column("recorded_at", UtcDateTime, nullable=False),
+)
+uptime = Table(
+    "uptime",
+    metadata,
+    Column("id", Integer, primary_key=True),
+    Column("started_at", UtcDateTime, nullable=False),
+    Column("last_seen", UtcDateTime, nullable=False),
 )
 settings = Table(
     "settings",
@@ -209,6 +240,7 @@ class Store:
                         for point in signal.data
                     ],
                     plan=signal.plan,
+                    message_key=signal.message_key,
                     status=status,
                     state={},
                     reason=reason,
@@ -498,5 +530,6 @@ def _stored_signal(row: Any) -> StoredSignal:
             for item in row.data
         ),
         plan=row.plan,
+        message_key=row.message_key,
     )
     return StoredSignal(signal, Status(row.status), row.state, row.reason)

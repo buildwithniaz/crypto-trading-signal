@@ -55,6 +55,8 @@ class Plan(BaseModel):
     trail_from_signal: bool = True
     # If set, the stop is this many ATR from the actual entry price (T6), not `stop`.
     stop_from_entry_atr: float | None = Field(default=None, gt=0)
+    # A portfolio's weight for this position, such as T6's. Only for its record.
+    weight: float | None = Field(default=None, gt=0, le=1)
 
     @model_validator(mode="after")
     def _consistent(self) -> "Plan":

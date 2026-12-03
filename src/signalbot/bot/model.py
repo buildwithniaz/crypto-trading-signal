@@ -53,6 +53,8 @@ class Signal:
     evidence: tuple[str, ...]
     data: tuple[DataPoint, ...]
     plan: dict[str, Any]
+    # The message its updates reply to, if it isn't its own (such as a T6 rebalance).
+    message_key: str | None = None
 
 
 @dataclass(frozen=True)

@@ -44,8 +44,10 @@ BOT_UPDATES = {
     "messages": ("status", "finished_at", "telegram_message_id"),
     "send_attempts": ("finished_at", "outcome", "error"),
     "settings": ("value", "updated_at"),
+    "uptime": ("last_seen",),
 }
-BOT_TABLES = (*BOT_UPDATES, "signal_events")
+# Rows here can only be added: what was known before each outcome can't change.
+BOT_TABLES = (*BOT_UPDATES, "signal_events", "reviews", "scan_runs")
 
 
 class UnsafeBotLogin(RuntimeError):

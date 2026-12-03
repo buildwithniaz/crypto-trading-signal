@@ -23,6 +23,7 @@ from signalbot.bot.tracker import Tracker
 from signalbot.config import AppConfig, BacktestConfig
 from signalbot.regime.classifier import Regime
 from signalbot.scanner.live_strategies import TREND_STRATEGIES
+from signalbot.scanner.t6 import SIX_HOURS, STOP_ATR
 from signalbot.scanner.scan import Candidate, ScanResult
 from signalbot.setups.base import MAX_STOP_ATR, MIN_STOP_ATR, STOP_TOLERANCE_ATR
 
@@ -78,7 +79,19 @@ def _trend_rules() -> dict[str, PlanRules]:
     }
 
 
-RULES: dict[str, PlanRules] = _trend_rules()
+RULES: dict[str, PlanRules] = {
+    **_trend_rules(),
+    # T6's stop is 2.5 ATR from the actual entry price, and must be 2.0-3.0 ATR away.
+    "T6": PlanRules(
+        min_stop_atr=STOP_ATR - STOP_TOLERANCE_ATR,
+        max_stop_atr=STOP_ATR + STOP_TOLERANCE_ATR,
+        trail_atr=STOP_ATR,
+        trail_every=SIX_HOURS.to_pytimedelta(),
+        trail_from_signal=False,
+        stop_from_entry_atr=STOP_ATR,
+        limited=False,
+    ),
+}
 
 
 def order_value(config: BacktestConfig, candidate: Candidate, volume: float) -> float:
@@ -114,6 +127,7 @@ def make_plan(config: BacktestConfig, candidate: Candidate) -> Plan | str:
         trail_every=rules.trail_every,
         trail_from_signal=rules.trail_from_signal,
         stop_from_entry_atr=rules.stop_from_entry_atr,
+        weight=candidate.weight,
         max_cost_r=config.max_cost_r,
         expected_slippage=slippage(
             config, candidate.past_atr, candidate.past_volume, value

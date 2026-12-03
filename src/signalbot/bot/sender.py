@@ -38,7 +38,7 @@ MAX_WAIT = timedelta(seconds=30)
 # These describe signals, so the signal decides whether they need the label.
 SIGNAL_KINDS = frozenset({"signal", "update"})
 # These can list several test signals, so they always need it.
-LABELLED_KINDS = frozenset({"open", "stats"})
+LABELLED_KINDS = frozenset({"open", "stats", "rebalance"})
 PLAIN_KINDS = frozenset({"summary", "help", "status", "pause", "resume"})
 
 

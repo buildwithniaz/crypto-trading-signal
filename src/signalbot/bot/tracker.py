@@ -15,7 +15,7 @@ from signalbot.bot.model import Event, Message, MessageStatus, Status, StoredSig
 from signalbot.bot.prices import MINUTE, Exchange, PriceFeed, Unverified
 from signalbot.bot.single import Plan, Settlement, State, Step
 from signalbot.bot.store import Store
-from signalbot.bot.templates import signal_key, update_message
+from signalbot.bot.templates import original_key, update_message
 from signalbot.exchange.client import FundingData, InvalidData
 
 log = logging.getLogger(__name__)
@@ -199,7 +199,7 @@ class Tracker:
         """
         for stored in self._store.signals([Status.QUEUED]):
             signal = stored.signal
-            message = self._store.message(signal_key(signal.id))
+            message = self._store.message(original_key(signal))
             status = message.status if message else MessageStatus.FAILED
             follower = self._followers.get(signal.setup.kind)
             if status in (MessageStatus.QUEUED, MessageStatus.SENDING):
