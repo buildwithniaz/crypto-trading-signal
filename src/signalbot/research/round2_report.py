@@ -43,6 +43,53 @@ H2_EARLIER = (
     "which passed its calibration on made-up data before this run.",
 )
 
+# The grouped calibration, from logs/calibration-round2-grouped.txt (code f5757f6, run
+# from 4206d10): passes for the random test, bootstrap and both, out of 400 made-up
+# markets per case, or 800 combined. All were run once, before any H1/H3 real data.
+CALIBRATION = (
+    ("H1 separate", 4, 20, 4), ("H1 clustered", 1, 16, 1), ("H1 nearby", 1, 17, 1),
+    ("H1 waves", 5, 24, 5), ("H3 separate", 4, 15, 4), ("H3 clustered", 4, 16, 4),
+    ("H3 nearby", 2, 16, 2), ("H3 waves", 8, 26, 8),
+)  # fmt: skip
+CALIBRATION_COMBINED = (
+    ("Separate", 8, 35, 8), ("Clustered", 5, 32, 5), ("Nearby", 3, 33, 3),
+    ("Waves", 13, 50, 13),
+)  # fmt: skip
+WAVES_NOTE = (
+    "**On made-up data without an edge, the waves cases were 1 below their limits:** H1 and "
+    "H3 combined had 13 of 800 passes for both tests (stop at 14) and 50 bootstrap passes "
+    "(stop at 51), and H3 alone had 8 of 400 (stop at 9). They passed under the limits set "
+    "before the calibration, so nothing was changed. **If signals come in waves, the "
+    "random test may pass by luck more often than 1%, so a pass here needs the holdout or "
+    "paper trading before it means anything.**"
+)
+
+
+def calibration_section() -> list[str]:
+    """All eight grouped calibration cases, and H1 and H3 combined."""
+    rows = [[case, str(a), str(b), str(c)] for case, a, b, c in CALIBRATION]
+    combined = [[kind, str(a), str(b), str(c)] for kind, a, b, c in CALIBRATION_COMBINED]
+    return [
+        "## Calibration of the random tests on made-up data",
+        "",
+        "Before H1 and H3 ran on real data, their tests ran on made-up markets without an "
+        "edge: 400 for each case, with signals that are separate, clustered (2-3 coins at "
+        "once), nearby (delayed by up to 20 hours) or in waves (three clusters 24-72 hours "
+        "apart). Each number is how many markets passed, so luck alone. Limits: 9 for the "
+        "random test and for both, and 28 for the bootstrap, or 14, 51 and 14 for H1 and H3 "
+        "combined. **No limit was reached.** The first calibration, before trades were "
+        "grouped, stopped at H3 clustered with 9 passes for both, and H1 clustered had 8.",
+        "",
+        *table(["Case", "Random test", "Bootstrap", "Both"], rows),
+        *table(["H1 + H3 combined", "Random test", "Bootstrap", "Both"], combined),
+        f"> {WAVES_NOTE}",
+        "",
+        "Made-up markets have one regime and always-allowed coins, and each case used one fixed "
+        "variant. So regime matching, coin-list changes and choosing variants weren't tested.",
+        "",
+    ]
+
+
 # --- the result -----------------------------------------------------------------------------
 
 
@@ -76,6 +123,8 @@ def summary(
         lines += ["", *NOT_RUN]
     if not portfolios:
         lines += ["", *H2_EARLIER]
+    if trades:
+        lines += ["", f"> {WAVES_NOTE}"]
     rows = []
     for study in studies:
         failed = [check.name for check in study.checks if not check.passed]

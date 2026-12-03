@@ -616,6 +616,7 @@ def test_the_whole_command_on_made_up_history(
         "load_history": history,
         "TRIAL_LOG": trials.path,
         "REPORT": tmp_path / "report.md",
+        "TRADES": tmp_path / "trades.csv",
         "DEVELOPMENT_START": april,
         "DEVELOPMENT_END": end,
         "make_folds": lambda: list(folds),
@@ -648,6 +649,36 @@ def test_the_whole_command_on_made_up_history(
     assert text.count("H2a and H2b aren't in this run.") == 1
     assert round2_run.GROUPING_SHA256 in text
     assert "### H1 and H3: random entries" in text and "Unmatched groups" in text
+    # All eight calibration cases and the waves note, which says a pass needs more.
+    assert "## Calibration of the random tests on made-up data" in text
+    for case in (
+        "| H1 separate | 4 | 20 | 4 |", "| H1 clustered | 1 | 16 | 1 |",
+        "| H1 nearby | 1 | 17 | 1 |", "| H1 waves | 5 | 24 | 5 |",
+        "| H3 separate | 4 | 15 | 4 |", "| H3 clustered | 4 | 16 | 4 |",
+        "| H3 nearby | 2 | 16 | 2 |", "| H3 waves | 8 | 26 | 8 |", "| Waves | 13 | 50 | 13 |",
+    ):  # fmt: skip
+        assert case in text, case
+    assert text.count("the waves cases were 1 below their limits") == 2
+    assert "needs the holdout or paper trading before it means anything" in text
+    # Every test trade is saved, and matches the log.
+    rows = (tmp_path / "trades.csv").read_text(encoding="utf-8").splitlines()
+    assert rows[0] == (
+        "strategy,symbol,direction,fold,signal_time,entry_time,exit_time,exit_reason,"
+        "gross_r,net_r"
+    )
+    logged = {
+        e["trial"]["strategy"]: e["run"]
+        for e in trials.entries()[1564:]
+        if e["event"] == "started" and e["details"].get("purpose") == "round 2 walk-forward test"
+    }
+    results = {e["run"]: e["result"] for e in trials.entries() if e["event"] == "finished"}
+    for name in ("H1", "H3"):
+        mine = [row.split(",") for row in rows[1:] if row.startswith(f"{name},")]
+        assert len(mine) == results[logged[name]]["trades"]
+        assert mine == sorted(mine, key=lambda r: (r[4], r[1]))
+        if mine:
+            net = sum(float(r[9]) for r in mine) / len(mine)
+            assert net == pytest.approx(results[logged[name]]["expectancy_r"], abs=1e-12)
     for wrong in ("| H2a ", "| H2b ", "## H2a", "## H2b", "H2a and H2b need"):
         assert wrong not in text, wrong
     entries = [e for e in trials.entries() if e["event"] == "started"][782:]

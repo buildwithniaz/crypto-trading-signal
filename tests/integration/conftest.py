@@ -14,6 +14,17 @@ from signalbot.db.repository import Repository
 from signalbot.db.session import make_engine, migrate
 
 
+TEST_PREFIX = "signalbot_test_"
+
+
+def require_test_database(url: URL, real: str) -> None:
+    """Refuse anything that isn't a temporary test database. Alembic must never touch
+    the real one: it may be at a later migration made elsewhere."""
+    name = url.database or ""
+    if name == real or not name.startswith(TEST_PREFIX) or len(name) <= len(TEST_PREFIX):
+        raise RuntimeError(f"refusing to use {name!r}: it isn't a temporary test database")
+
+
 def pytest_collection_modifyitems(items: list[pytest.Item]) -> None:
     for item in items:
         if "integration" in item.path.parts:
@@ -26,7 +37,9 @@ def database_url() -> Iterator[URL]:
         settings = DatabaseSettings()
     except ValidationError:
         pytest.skip("no database password: create .env first")
-    name = f"signalbot_test_{uuid.uuid4().hex[:12]}"
+    name = f"{TEST_PREFIX}{uuid.uuid4().hex[:12]}"
+    url = settings.url(name)
+    require_test_database(url, settings.db)  # before anything is created or migrated
     admin = make_engine(settings.url("postgres")).execution_options(isolation_level="AUTOCOMMIT")
     try:
         with admin.connect() as connection:
@@ -34,7 +47,7 @@ def database_url() -> Iterator[URL]:
     except OperationalError:
         pytest.skip("database not running: docker compose up -d --wait")
     try:
-        yield settings.url(name)
+        yield url
     finally:
         with admin.connect() as connection:
             connection.execute(text(f'DROP DATABASE "{name}" WITH (FORCE)'))
@@ -43,6 +56,7 @@ def database_url() -> Iterator[URL]:
 
 @pytest.fixture(scope="session")
 def engine(database_url: URL) -> Iterator[Engine]:
+    require_test_database(database_url, DatabaseSettings().db)
     migrate(database_url)
     engine = make_engine(database_url)
     yield engine

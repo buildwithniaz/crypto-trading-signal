@@ -31,8 +31,10 @@ from signalbot.research.hold_run import (
 )
 from signalbot.research.report import Report, StrategyResult, table, write_report
 from signalbot.research.resampling import sharpe
+from signalbot.research.matched import fold_of
 from signalbot.research.round2 import PortfolioStudy, Round2, RunInfo, TradeStudy
 from signalbot.research.round2_report import (
+    calibration_section,
     choices_section,
     portfolio_sections,
     summary,
@@ -50,6 +52,8 @@ log = logging.getLogger(__name__)
 # The H2 run's report. Never replaced.
 H2_REPORT = PROJECT_ROOT / "docs" / "phase-2-round-2-report.md"
 REPORT = PROJECT_ROOT / "docs" / "phase-2-round-2-h1-h3-report.md"
+# Every walk-forward test trade, for describing the run afterwards. It doesn't change results.
+TRADES = PROJECT_ROOT / "docs" / "phase-2-round-2-h1-h3-trades.csv"
 PLAN = PROJECT_ROOT / "docs" / "phase-2-round-2-plan.md"
 # The approved plan. It was committed by itself, before any round 2 code.
 PLAN_SHA256 = "2b58dd949d8aa4d963ff5b8b30493d207afa08eed1a0d3cf6585a57dbdf56885"
@@ -247,7 +251,34 @@ def develop_round_2(
         bad_candles, REPORT,
     )  # fmt: skip
     write_report(report, REPORT)
+    write_trades(trades, study.folds, TRADES)
     return REPORT
+
+
+def write_trades(studies: Sequence[TradeStudy], folds: Sequence, path: Path) -> None:
+    """Each strategy's walk-forward test trades, one per line, in time order."""
+    rows = []
+    for study in studies:
+        for trade in study.main.result.trades:
+            rows.append(
+                {
+                    "strategy": study.name,
+                    "symbol": trade.entry.symbol,
+                    "direction": "long" if trade.entry.direction > 0 else "short",
+                    "fold": fold_of(trade, folds).name,
+                    "signal_time": trade.entry.signal_time.isoformat(),
+                    "entry_time": trade.entry_time.isoformat(),
+                    "exit_time": trade.exit_time.isoformat(),
+                    "exit_reason": trade.exit_reason,
+                    "gross_r": repr(trade.gross_r),
+                    "net_r": repr(trade.r),
+                }
+            )
+    rows.sort(key=lambda row: (row["strategy"], row["signal_time"], row["symbol"]))
+    columns = ["strategy", "symbol", "direction", "fold", "signal_time", "entry_time",
+               "exit_time", "exit_reason", "gross_r", "net_r"]  # fmt: skip
+    lines = [",".join(columns), *(",".join(str(row[c]) for c in columns) for row in rows)]
+    path.write_text("\n".join(lines) + "\n", encoding="utf-8", newline="\n")
 
 
 def build_report(
@@ -326,6 +357,7 @@ def build_report(
                 rule_variants(trials),
             ),
             *choices_section([*trades, *portfolios]),
+            *(calibration_section() if trades else []),
             *trade_summary(trades),
             *(
                 [
