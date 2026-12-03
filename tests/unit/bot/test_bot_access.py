@@ -77,10 +77,12 @@ def test_the_token_and_ids_are_hidden_when_printed() -> None:
     assert set(settings().secrets()) == {TOKEN, str(OWNER)}
 
 
-def test_scanning_and_review_start_off_and_nothing_is_approved() -> None:
+def test_observation_is_on_and_nothing_is_approved() -> None:
+    """Turned on by the user on 4 December 2026. The label still can't come off."""
     telegram = load_config().telegram
-    assert telegram.scanning_enabled is False
-    assert telegram.review == "off"
+    assert telegram.scanning_enabled is True
+    assert telegram.review == "claude"
+    assert telegram.strategies == ["H3", "H3-fast", "T6"]
     assert telegram.approved == []
 
 

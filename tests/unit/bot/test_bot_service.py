@@ -23,7 +23,7 @@ from bot_helpers import (
 from telegram import Chat, Message, MessageEntity, Update, User
 from telegram.error import TimedOut
 from telegram.ext import Application
-from test_bot_publisher import candidate, enabled
+from test_bot_publisher import candidate, disabled, enabled
 
 from signalbot.bot.commands import Commands, add_handlers
 from signalbot.bot.data import CollectorRun, collector_is_running
@@ -123,7 +123,7 @@ async def test_a_repeated_command_is_only_answered_once() -> None:
 async def test_status_shows_problems() -> None:
     text = await Bot().command("status")
     assert "Bot: ▶️ running" in text
-    assert "Scanning: off" in text
+    assert "Scanning: on" in text
     assert "Collector: running" in text
     assert "Unconfirmed" not in text
 
@@ -344,7 +344,7 @@ class Scans:
             return 0
 
         self.clock = ExchangeClock(server_time, self.local.now)
-        config = enabled() if on else CONFIG
+        config = enabled() if on else disabled()
         self.schedule = ScanSchedule(
             self.store, config, self.clock, candles_ready, scan, publish
         )

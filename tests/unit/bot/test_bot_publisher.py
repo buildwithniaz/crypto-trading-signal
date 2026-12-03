@@ -30,6 +30,14 @@ from signalbot.scanner.scan import Candidate, ScanResult
 from signalbot.setups.library import STRATEGIES
 
 
+def disabled() -> AppConfig:
+    """Scanning and reviews off, as before observation started."""
+    raw = load_config().model_dump()
+    raw["telegram"]["scanning_enabled"] = False
+    raw["telegram"]["review"] = "off"
+    return AppConfig.model_validate(raw)
+
+
 def enabled() -> AppConfig:
     raw = load_config().model_dump()
     raw["telegram"]["scanning_enabled"] = True
@@ -246,7 +254,7 @@ async def test_unclear_delivery_frees_the_coin_and_sends_nothing_twice() -> None
 
 
 async def test_nothing_is_sent_while_scanning_is_off() -> None:
-    setup = Setup(config=load_config())
+    setup = Setup(config=disabled())
     assert await setup.publish(candidate()) == 0
     assert setup.texts == []
 
@@ -359,8 +367,10 @@ async def test_earlier_reviews_today_count_towards_the_limit() -> None:
 
 
 async def test_reviews_are_off_unless_turned_on() -> None:
-    config = load_config().telegram
-    assert isinstance(make_reviewer(config, lambda: T0), NoReview)
+    assert isinstance(make_reviewer(disabled().telegram, lambda: T0), NoReview)
+    from signalbot.bot.review import ClaudeReviewer
+
+    assert isinstance(make_reviewer(load_config().telegram, lambda: T0), ClaudeReviewer)
     found = await NoReview(lambda: T0).review_all([], 0)
     assert found == {}
 
