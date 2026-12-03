@@ -11,6 +11,8 @@ from signalbot.regime.classifier import Regime
 LONG, SHORT = 1, -1
 MIN_STOP_ATR = 0.5
 MAX_STOP_ATR = 2.5
+# For strategies that plan a set stop distance.
+STOP_TOLERANCE_ATR = 0.5
 
 # Features saved with each signal, for the funding and OI comparison.
 CONTEXT = ("funding_8h", "funding_above", "funding_below", "oi_change_4h", "oi_status")
@@ -90,6 +92,15 @@ def stop_is_valid(price: float, stop: float, atr: float, direction: int = LONG) 
     """The stop must be on the losing side, 0.5 to 2.5 ATR away. NaN is never valid."""
     distance = direction * (price - stop)
     return bool(atr > 0 and MIN_STOP_ATR * atr <= distance <= MAX_STOP_ATR * atr)
+
+
+def planned_stop_is_valid(
+    price: float, stop: float, atr: float, planned_atr: float, direction: int = LONG
+) -> bool:
+    """The stop must be within 0.5 ATR of its planned distance. NaN is never valid."""
+    distance = direction * (price - stop)
+    low, high = planned_atr - STOP_TOLERANCE_ATR, planned_atr + STOP_TOLERANCE_ATR
+    return bool(atr > 0 and distance > 0 and low * atr <= distance <= high * atr)
 
 
 def find_signals(strategy: Strategy, variant: Variant, data: SetupInput) -> pd.DataFrame:

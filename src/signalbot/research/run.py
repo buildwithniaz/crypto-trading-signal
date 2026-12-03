@@ -169,7 +169,7 @@ def develop(engine, config: AppConfig, code: CodeVersion) -> Path:  # noqa: ANN0
             *fill_checks(studies),
             *comparison.sections({s.strategy.name: s.checks for s in studies}),
             *_list_check(studies),
-            *_excluded(bad_candles),
+            *excluded_section(bad_candles, always_included=True),
             "## Other fingerprints",
             "",
             f"- **Open interest:** `{info.details['oi_data'][:12]}`",
@@ -296,7 +296,7 @@ def _list_check(studies: Sequence[StrategyStudy]) -> list[str]:
     ]
 
 
-def _excluded(excluded: Excluded) -> list[str]:
+def excluded_section(excluded: Excluded, *, always_included: bool) -> list[str]:
     rows = sorted(
         (time, market_id) for market_id, times in excluded.items() for time in times
     )
@@ -307,8 +307,12 @@ def _excluded(excluded: Excluded) -> list[str]:
         "right. They count as missing for every timeframe and aren't replaced. If at least 5 "
         "coins differ at the same time, that time is excluded for every coin. The rule was set "
         "before any backtest. 15 inactive coins couldn't be compared, so faults that affect "
-        "only them, or that are in both sources, could remain. The always-included coins use "
-        "API candles, so this doesn't apply to them.",
+        "only them, or that are in both sources, could remain."
+        + (
+            " The always-included coins use API candles, so this doesn't apply to them."
+            if always_included
+            else ""
+        ),
         "",
         *table(
             ["Candle opens (UTC)", "Coin"],

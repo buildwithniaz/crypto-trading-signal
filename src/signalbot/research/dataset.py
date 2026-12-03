@@ -6,14 +6,14 @@ keep in memory, so only prices, conditions, regimes and signals are kept.
 
 import logging
 from collections.abc import Mapping, Sequence
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 from datetime import date
 
 import numpy as np
 import pandas as pd
 
 from signalbot.backtest.market import CoinMarket, build_market
-from signalbot.features.library import CoinData, compute_features
+from signalbot.features.library import RETURN_DAYS, CoinData, compute_features
 from signalbot.features.timeframes import BAR, latest_known
 from signalbot.marketdata.funding import FundingHistory
 from signalbot.marketdata.oi import OpenInterestHistory
@@ -35,6 +35,8 @@ class CoinResearch:
     eligible: np.ndarray  # on the watchlist at that time
     atr: Mapping[str, np.ndarray]  # the setup timeframes' ATR, as known at each row
     signals: Mapping[SignalKey, pd.DataFrame]  # only while on the watchlist
+    # The registered return features, such as return_7d, as known at each row.
+    returns: Mapping[str, np.ndarray] = field(default_factory=dict)
 
 
 @dataclass(frozen=True)
@@ -131,6 +133,10 @@ def build_dataset(
                 for name in timeframes
             },
             signals=signals,
+            returns={
+                name: tables["15m"][name].reindex(times).to_numpy(float)
+                for name in (f"return_{days}d" for days in RETURN_DAYS)
+            },
         )
         if number % 10 == 0:
             log.info("prepared %d of %d coins", number, len(candles))

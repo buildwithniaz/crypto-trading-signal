@@ -18,7 +18,7 @@ from signalbot.backtest.market import CoinMarket
 from signalbot.backtest.trade import Entry, Trade, simulate
 from signalbot.config import BacktestConfig
 from signalbot.features.timeframes import BAR
-from signalbot.setups.base import CONTEXT, stop_is_valid
+from signalbot.setups.base import CONTEXT, planned_stop_is_valid, stop_is_valid
 
 SAVED = ("regime", "btc_regime", *CONTEXT)
 
@@ -59,8 +59,13 @@ def run_backtest(
 ) -> BacktestResult:
     """`signals` has one table per coin, from `find_signals`.
 
-    An optional `target_r` column sets each signal's own target. Walk-forward
-    testing needs this, because each fold can use a different variant.
+    Optional columns set each signal's own exits. Walk-forward testing needs
+    this, because each fold can use a different variant:
+
+    - `target_r`: its target. Infinity means no target.
+    - `stop_atr`: its planned stop distance, which replaces the usual limits
+    - `hold_bars`: its time limit, in 15m bars
+    - `trail_atr`: how far a trailing stop follows price. 0 means a fixed stop.
     """
     if not markets:
         raise ValueError("no coins to test")
@@ -105,7 +110,7 @@ def run_backtest(
             planned[row], key=lambda item: (-_volume(markets[item[0]], row), item[0])
         )
         for symbol, signal_time, signal in ordered:
-            outcome = _try_entry(
+            outcome = try_entry(
                 config, options, markets[symbol], signal_time, signal, row, equity, open_trades
             )
             if isinstance(outcome, str):
@@ -126,7 +131,7 @@ def _volume(market: CoinMarket, row: int) -> float:
     return value if math.isfinite(value) else 0.0
 
 
-def _try_entry(
+def try_entry(
     config: BacktestConfig,
     options: RunOptions,
     market: CoinMarket,
@@ -168,7 +173,12 @@ def _try_entry(
     expected = expected_slippage(config, market, row, order_value)
     likely_fill = price * (1 + direction * expected)
     distance = direction * (likely_fill - stop)
-    if not stop_is_valid(likely_fill, stop, atr, direction):
+    if "stop_atr" in signal:
+        planned = float(signal["stop_atr"])
+        stop_allowed = planned_stop_is_valid(likely_fill, stop, atr, planned, direction)
+    else:
+        stop_allowed = stop_is_valid(likely_fill, stop, atr, direction)
+    if not stop_allowed:
         return "stop too close or too far"
     cost = 2 * (expected + config.taker_fee) * price
     if cost > config.max_cost_r * distance:
@@ -190,11 +200,11 @@ def _try_entry(
         risk=quantity * distance,
         stop=stop,
         target_r=float(signal.get("target_r", options.target_r)),
-        time_stop_bars=int(options.time_stop / BAR),
+        time_stop_bars=int(signal.get("hold_bars", options.time_stop / BAR)),
         equity=equity,
         context={name: float(signal[name]) for name in SAVED if name in signal},
     )
-    return simulate(config, market, entry)
+    return simulate(config, market, entry, float(signal.get("trail_atr", 0.0)) * atr)
 
 
 def equity_curve(

@@ -39,6 +39,11 @@ def code_version() -> CodeVersion:
     )
 
 
+def last_change(path: Path) -> str:
+    """The latest commit that changed this file."""
+    return _git("log", "-1", "--format=%H", "--", str(path))
+
+
 def _git(*arguments: str) -> str:
     result = subprocess.run(
         ["git", *arguments], cwd=PROJECT_ROOT, capture_output=True, text=True, check=True

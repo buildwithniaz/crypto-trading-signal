@@ -14,6 +14,8 @@ from signalbot.config import BacktestConfig
 # waits the full time, because nobody would know in advance that trading stopped.
 HALT_BARS = 96
 HALT_SLIPPAGE = 3.0
+# A trailing stop can only move at 4h boundaries, when a 4h bar closes.
+TRAIL_BARS = 16
 
 
 @dataclass(frozen=True)
@@ -98,8 +100,16 @@ class _Exit:
     flags: tuple[str, ...] = ()
 
 
-def simulate(config: BacktestConfig, market: CoinMarket, entry: Entry) -> Trade:
-    """Follow the trade to its exit. The caller must not use the result early."""
+def simulate(
+    config: BacktestConfig, market: CoinMarket, entry: Entry, trail: float = 0.0
+) -> Trade:
+    """Follow the trade to its exit. The caller must not use the result early.
+
+    `trail` is how far a trailing stop follows price. 0 means the stop is fixed.
+    It isn't part of `Entry`, so saved results from before it was added still match.
+    """
+    if not (np.isfinite(trail) and trail >= 0):
+        raise ValueError("a trailing distance must be 0 or more")
     side, quantity = entry.direction, entry.quantity
     first_bar = entry.row + 1
     entry_price = float(market.open[first_bar])
@@ -111,7 +121,7 @@ def simulate(config: BacktestConfig, market: CoinMarket, entry: Entry) -> Trade:
     distance = side * (entry_fill - entry.stop)
     target = entry_fill + side * entry.target_r * distance
 
-    closed = _find_exit(config, market, entry, target)
+    closed = _find_exit(config, market, entry, target, trail)
     maker = closed.reason == "target" and config.targets_use_maker
     if maker:
         share = 0.0
@@ -147,11 +157,13 @@ def simulate(config: BacktestConfig, market: CoinMarket, entry: Entry) -> Trade:
 
 
 def _find_exit(
-    config: BacktestConfig, market: CoinMarket, entry: Entry, target: float
+    config: BacktestConfig, market: CoinMarket, entry: Entry, target: float, trail: float
 ) -> _Exit:
     side, stop = entry.direction, entry.stop
     time_limit = entry.row + entry.time_stop_bars
     last_bar = entry.row + 1  # the latest bar that traded
+    first = market.times[0]
+    offset = first.hour * 4 + first.minute // 15  # 15m bars since midnight
     for bar in range(entry.row + 1, len(market.times)):
         if not market.tradable[bar]:
             if bar - last_bar >= HALT_BARS:
@@ -176,6 +188,10 @@ def _find_exit(
         if hit_target:
             # Never better than the target, even if the bar opened past it.
             return _Exit(bar, bar, target, "target", False)
+        if trail and (bar + offset) % TRAIL_BARS == 0:
+            # This bar has closed, so the new stop only applies from the next one.
+            # It follows the best of these closes, so it never moves back.
+            stop = side * max(side * stop, side * float(market.close[bar]) - trail)
     price = float(market.close[last_bar])
     end = len(market.times) - 1
     return _Exit(end, last_bar, price, "end_of_data", False, ("data ended",))

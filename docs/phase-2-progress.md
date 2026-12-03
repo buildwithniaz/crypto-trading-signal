@@ -477,9 +477,7 @@ didn't borrow, but not funding. The bug is now fixed (see the next section).
 
 ### Round 1 finished (30 November 2026)
 
-**START HERE in a new session, then read "Publishing" below. STOP: the user is
-planning round 2.** Don't start new
-strategies, change rules or run backtests before that plan is approved.
+**Round 2 comes next. Start at "Round 2" below.**
 
 **The user's decisions**
 - Fix buy-and-hold, then rerun and log only buy-and-hold. Don't rerun step 9.
@@ -563,6 +561,268 @@ strategies, change rules or run backtests before that plan is approved.
 - **Public access:** the user must say "make it public" before the repository is made
   public. Then turn on GitHub's private vulnerability reporting, which `SECURITY.md`
   needs.
+
+## Round 2 (branch `feat/round-2`)
+
+**START HERE in a new session, then read the approved plan in
+[phase-2-round-2-plan.md](phase-2-round-2-plan.md).** Don't change its rules. Publishing
+is paused, so don't push.
+
+**H2 is finished:** the user accepted both rejections on 2 December 2026. H2a and H2b
+had their **one** real-data run, under the [H2-only note](phase-2-round-2-h2-run-note.md)
+(see the [report](phase-2-round-2-report.md) and the results below). **Don't run them
+again or change their rules or limits.**
+
+**STOPPED for the user's review (3 December 2026): round 2 found no edge.** All four
+strategies had their one real-data run, and all were rejected. H1 and H3 ran once, with
+the user's approval, after the grouped calibration passed (see the
+[H1/H3 report](phase-2-round-2-h1-h3-report.md) and the results below). **Don't run any
+round 2 strategy again or change its rules or limits.** The holdout stays locked. **Don't run
+Alembic from this folder:** migration 0008 (bot schema) was applied from the Telegram
+worktree. The integration tests run Alembic on a temporary database, so they need the
+user's OK.
+
+**H1 and H3 are on hold.** The calibration reached H3's stop limit, and H1 uses the same
+random test. The four decisions in the
+[grouped matching plan](phase-2-round-2-grouped-matching-draft.md) were approved and
+committed before the H2 run (`8800b9f`). **Don't build or run it until the user says to,
+and don't use H2's results to change it.**
+
+**Decisions (30 November 2026):** 1-5 are approved as recommended, and **6 was changed**.
+A strategy that passes every development test but can't be confirmed by the holdout may
+use paper trading as its confirmation test on new data. **Before it starts, the user must
+approve a separate plan with its pass rules. No real-money signals until paper trading
+passes.**
+
+| Step | Status |
+|---|---|
+| Plan committed by itself | Done (`285d99d`), before any code |
+| 1. Holdout wording, new features and look-ahead tests | Done (`fe996e2`) |
+| 2. H1 and H3 signals, exits, walk-forward and random matching | Done (`2d231c9`) |
+| 3. H2 scores and portfolio | Done (`6defc17`) |
+| 4a. Calibration script, with its stop rule set before running it | Done (`11a86b5`) |
+| 4b. Pass rules, log, command, report and full made-up run | Done (`4af9dcc`, `0057c8c`) |
+| 4c. Calibration | **Finished: STOP.** H3 clustered reached its limit |
+| 4d. Grouped random comparison (H1 and H3) | **Built and frozen** (`f5757f6`), as approved in `8800b9f`. Round 2 tests: 128 passed. **Calibration passed** (no limit reached), but waves was close |
+| 7. One real run of H1 and H3, then **STOP for the user's review** | **Done (`da040e1`): both rejected.** The trial count went from 184 to 196. Waiting for review |
+| 4e. H2-only note and code | Done. The note was committed by itself first (`dde7cd9`) |
+| 5. Review, full tests and final code (H2 only) | Done: **1,380 passed and none were skipped** (3 opt-in live tests not run). Everything the calibration loads matches `0057c8c` |
+| 6. One real run of H2a and H2b, then **STOP for the user's review** | **Done (`d7d5fbf`): both rejected.** Waiting for review. The trial count went from 176 to 184 |
+
+**Built**
+- **Starting tests:** 1,204 passed and none were skipped (3 opt-in live tests not run).
+- **`setups/slow.py`:** H1 and H3. They're not in `STRATEGIES`, so round 1 and the live
+  scanner don't use them.
+- **Exits:** signal columns (`stop_atr`, `hold_bars`, `trail_atr`) set each trade's exit
+  rules. `Entry` and `Trade` have no new fields, and every saved hash still matches.
+- **`research/slow_walkforward.py`:** chooses variants, and lets test trades continue
+  into the next test period. The last entry limit is based on the signal's time, so a
+  15-minute delay doesn't drop the last signals.
+- **`research/matched.py`:** random entries. As a check, each real trade must exactly
+  match its own random entry, or the code stops.
+- **`research/resampling.py`:** p-values, Sharpe ratios and the block bootstrap.
+- **`setups/relative_strength.py`:** H2's scores and weights.
+- **`backtest/rotation.py`:** H2's portfolio engine. It checks that every coin's result
+  adds up to the total, and refuses results that aren't finite.
+- **`research/rotation_study.py`:** H2's decisions, walk-forward and random portfolios.
+- **`research/round2_rules.py`, `round2.py`, `round2_report.py` and `round2_run.py`:**
+  pass rules, logged runs, the report and the `develop-round-2` command. Before it
+  starts, the command checks the plan, code and log. Baselines must match round 1
+  exactly before any strategy runs.
+
+**Calibration results (1 December 2026)**
+
+These are from `scripts/calibrate_round2.py` with code from `0057c8c`, using **only
+made-up prices without an edge**. Each case has 400 markets, and all of them could be
+tested. It took about 8.5 hours. The full output is in `logs/calibration-round2.txt`
+(not in Git).
+
+| Case | Random (1%) | Bootstrap (5%) | Both (1%) | Minutes | Result |
+|---|---|---|---|---|---|
+| H1 separate | 7 | 22 | 7 | 94.0 | OK |
+| H1 clustered | 8 (only shown) | 17 | 8 | 102.4 | OK, 1 below the limit for both |
+| H3 separate | 2 | 15 | 2 | 71.7 | OK |
+| **H3 clustered** | 10 (only shown) | 15 | **9** | 84.8 | **STOP** (p = 0.0208) |
+| H2a | 3 | 8 | 0 | 68.5 | OK |
+| H2b | 3 | 4 | 2 | 91.2 | OK |
+
+- **Columns:** the number of markets that passed each test, with the intended rate in
+  brackets. "Both" means passing both tests. For H2, "Random" means passing after all
+  costs **and** before fees and slippage, so it can pass less than 1% of the time.
+- **Stop limits:** 9 passes for a 1% rate and 28 for a 5% rate. These come from the stop
+  rule set before the run. Its final line was "STOP: a rate is too high, so ask the user."
+- **Combined clustered results:** for H1 and H3, 17 of 800 markets passed both tests, when
+  about 8 were expected (p = 0.0035). This was only combined after seeing the results.
+- **Likely cause, not proven:** each trade's random time is picked separately, so trades
+  that happen together aren't kept together. The bootstrap stopped only 1 of the 18
+  clustered markets that passed the random test.
+- **User's decision:** don't loosen any limits or rerun with new random seeds. Write a
+  draft plan to keep clustered trades together, with the same pass limits and new
+  calibration checks fixed before any rerun. **No code changes and nothing on real data.**
+- **Watchlist check:** all 42 saved development lists (March 2023 to August 2026) have
+  exactly 20 different coins. This only counted coins. It didn't load any prices, signals
+  or holdout months.
+
+**H2 real-data results (1 December 2026)**
+
+These are development results for September 2023 to August 2026, after all costs. They
+come from commit `ea7074e`, which has the final code from `a82e861` plus progress notes.
+
+| | H2a | H2b | BTC buy and hold |
+|---|---|---|---|
+| **Decision** | **Rejected:** failed 12 of 14 rules | **Rejected:** failed 2 of 14 rules | - |
+| Total return | -74.8% | +138.6% | +142.5% |
+| Sharpe ratio | -0.55 | 1.10 | 0.86 |
+| Max drawdown | 90.7% | **44.3% (limit 30%)** | 54.6% |
+| Positive test periods (at least 7 of 12) | 2 | **6** | - |
+| Random coins, p (at most 0.01) | 0.3726 | 0.0100 (10/1,001) | - |
+| Yearly gross, slippage, fees, funding, net | -26.6, 3.6, 1.7, +1.5, -30.5% | +31.3, 4.8, 2.3, +9.4, +33.5% | - |
+| Rebalances and orders per week | 0.79 and 2.56 | 0.88 and 5.78 | - |
+
+- **H2b isn't close enough to count as a pass.** It just met both random tests' limits:
+  p was 10/1,001, so one more random portfolio at least as good would have failed either
+  one. These dates aren't fresh, and 184 rule variants have now been tried.
+- **Most of H2b's profit came late:** the last two test periods made +46.8% and +49.9%.
+  Multiplying the separate returns, the first 10 gave only +8.4%, and the first 8 (to
+  August 2025) lost 11.2%. It also lost 18.8% in 2024. LAB, FARTCOIN and 1000PEPE made
+  86.6 of the 100.7 percentage points of added profit (before compounding). **These
+  splits were chosen after seeing the results.** They don't replace the pass rules.
+- **Risk:** the highest exposure was 1.41x. The shorts have no stops, liquidations aren't
+  modelled, and slippage isn't calibrated. Funding received was about 9.4% a year.
+- **Chart jumps:** the charts jump around New Year 2024 and in June 2026. The stored TRB
+  and LAB candles have large moves then, across many high-volume 15m candles. They don't
+  look like single bad candles, but they haven't been checked against another source.
+  **How much each coin affected the jumps wasn't measured.** The 2024 peak is the starting
+  point for H2b's 44.3% drawdown. No drawdown was recalculated without it, and the rule
+  doesn't allow leaving it out. This check only read development candles.
+- **Checks:** 22 runs (2 baselines and 10 for each strategy), and none failed. Both
+  baselines match round 1 exactly. Every new log entry has the right code, plan and note,
+  and the log's hashes are valid. The main results in the report match the log. H1 and H3
+  weren't run, and the holdout wasn't used.
+- **Trial log line endings:** the first 1,520 lines of the local copy had Windows line
+  endings (CRLF), from before the rule that keeps Git's copy on LF. Only those line
+  endings were changed. Every entry stayed the same, and **Git shows 44 new lines and no
+  changed lines**. The original file is saved, unchanged, as
+  `logs/phase-2-trials-after-h2-run-original-bytes.jsonl` (not in Git).
+
+**H1 and H3 real-data results (3 December 2026)**
+
+These are development results for September 2023 to August 2026, after all costs. They
+come from commit `5b63084`, with no uncommitted changes. The run took 5.5 minutes.
+
+| | H1 (funding extremes) | H3 (4h breakouts) |
+|---|---|---|
+| **Decision** | **Rejected:** failed 9 of 11 rules | **Rejected:** failed 9 of 11 rules |
+| Trades, and trades per week | 262, 1.67 | 322, 2.06 |
+| Average R: gross, then net | -0.099R, then **-0.124R** | +0.017R, then **-0.022R** |
+| Profit factor (needs 1.2) | 0.62 | 0.95 |
+| Positive test periods (needs 7 of 12) | 1 | 5 |
+| Grouped random test, p (needs at most 0.01) | 0.6973 | 0.8911 |
+| Groups (largest), and groups that needed any regime | 135 (4), and 33 | 218 (4), and 18 |
+
+- **Neither strategy was close to passing.** H1 lost money even before costs. H3 made a
+  little before costs, but costs were larger. Both did worse than the median random
+  entry. Both had enough trades, and a final variant qualified, but those were the only
+  rules they passed. Training results looked better, especially for H3, but test periods
+  didn't confirm them.
+- **Every random group was matched,** and none had fewer than 30 shifts.
+- **Clustering, added to the report after the run at the user's request.** It changes
+  no result. With 3 days, 93% of real trades had another coin's trade nearby, close to
+  the made-up waves cases (99-100%). Fewer were in 24-hour groups: 78% for H1 and 58%
+  for H3, compared with 88% for waves. So the real signals were strongly clustered.
+  Neither strategy got near the random test's limit anyway.
+- **Checks:** 26 runs (2 baselines, 14 for H1 and 10 for H3), and none failed. Both
+  baselines match round 1 exactly. Every new log entry has the right code, plan and
+  grouping document, and the log's hashes are valid. The saved trades match the logged
+  counts and averages. The H2 report wasn't touched, and the holdout wasn't used.
+- **Tests before the run:** all 1,412 passed, none were skipped, and the 3 opt-in live tests
+  didn't run. The integration tests ran on temporary databases only. A new guard refuses
+  any database that isn't a temporary `signalbot_test_` one, or has the real database's
+  name. The real database stayed at migration 0008.
+- **Trade file:** `.gitignore` excludes `*.csv`, so `phase-2-round-2-h1-h3-trades.csv` was
+  committed with `git add -f`.
+
+**Grouped calibration results (3 December 2026)**
+
+This used `scripts/calibrate_round2.py` with the code frozen in `f5757f6`, from commit
+`4206d10` with no uncommitted changes. It used **only made-up prices without an edge**,
+with 400 markets for each case and 999 random runs. All 3,200 markets could be tested.
+It took 12.9 hours (20:10 to 09:05 local time). The final line was "No limit was
+reached." The full output is in `logs/calibration-round2-grouped.txt` (not in Git). The
+first calibration's output is now `logs/calibration-round2-first.txt`.
+
+Each case shows passes for the random test, the bootstrap and both. The limits are 9, 28
+and 9.
+
+| Case | Random | Bootstrap | Both | Groups | Largest group | Minutes |
+|---|---|---|---|---|---|---|
+| H1 separate | 4 | 20 | 4 | 152.4 | 2.4 | 104.8 |
+| H1 clustered | 1 | 16 | 1 | 82.3 | 4.3 | 121.6 |
+| H1 nearby | 1 | 17 | 1 | 84.2 | 4.0 | 114.7 |
+| H1 waves | 5 | 24 | 5 | 75.4 | 3.8 | 89.7 |
+| H3 separate | 4 | 15 | 4 | 104.2 | 2.2 | 84.2 |
+| H3 clustered | 4 | 16 | 4 | 55.6 | 3.8 | 98.1 |
+| H3 nearby | 2 | 16 | 2 | 56.6 | 3.6 | 91.5 |
+| H3 waves | **8** | 26 | **8** | 50.5 | 3.4 | 70.4 |
+
+- **Groups and largest group** are averages for each market. No group ever needed the
+  wider regime search, because made-up markets have only one regime.
+
+H1 and H3 combined use 800 markets for each type. Their limits are 14, 51 and 14.
+
+| Type | Random | Bootstrap | Both |
+|---|---|---|---|
+| Separate | 8 | 35 | 8 |
+| Clustered | 5 | 32 | 5 |
+| Nearby | 3 | 33 | 3 |
+| Waves | **13** | **50** | **13** |
+
+- **The fix worked for trades at the same time:** H3 clustered fell from 9 passes for both
+  tests to 4, and H1 clustered fell from 8 to 1. Each old market's trades matched the old
+  script exactly, so the change came only from the new matching.
+- **Waves were close to their limits:** combined, they were 1 below each limit, and H3
+  waves alone was 1 below. This was expected in the approved document, because 24-hour
+  groups only partly cover waves. It still counts as a pass under the approved rule.
+  **Real H1/H3 results should be read with this in mind.** The pass rate could be above
+  1% when signals arrive in waves over several days.
+- **What isn't covered:** made-up markets have one regime and always-allowed coins, so
+  regime matching and coin-list changes weren't tested. Each case used one fixed variant,
+  so choosing variants wasn't tested either. A pass doesn't prove the rate is right.
+- **Tests after the calibration:** all 1,269 unit tests passed, with none skipped. They
+  include round 1's saved hashes. **The integration tests weren't run,** because they use
+  Alembic, which the user said not to run from this folder. **They need the user's OK
+  before any real-data run.**
+
+**Grouped matching: how it was built (2 December 2026)**
+
+- **`research/matched.py`:** trades form groups: any trade whose signal is less than 24
+  hours after a group's first signal, in the same fold. Each group draws one shift, in 4h
+  steps, and every trade in it moves by that shift. With fewer than 30 shifts, the whole
+  group uses any permitted regime. If it still has fewer than 30, the strategy fails both
+  tests. A shift of 0 must reproduce every real trade exactly. Each trade's possible
+  times use exactly the same code as before.
+- **Checks against the old method:** exact copies of the old matching and calibration code
+  are saved as `tests/unit/matched_before_grouping.py` and
+  `scripts/calibrate_round2_before_grouping.py`, and their hashes are checked. With groups
+  of one, results match the old method exactly. During the calibration, each old market's
+  trades are checked against the old script before any new test runs.
+- **Calibration script:** it runs eight H1/H3 cases, with the seeds, stop limits,
+  combined checks and untested-market limit approved in `8800b9f`. H2's code is unchanged,
+  and the first calibration's H2 results still count.
+- **Command:** `develop-round-2` now runs only H1 and H3. Before it starts, it needs the
+  complete H2 run in the log, 184 rule variants and no other round 2 runs. It checks the
+  plan, the H2-only note and the grouped matching document. The report goes to
+  `phase-2-round-2-h1-h3-report.md`, so the H2 report isn't replaced. **It still needs
+  the user's approval to run.**
+- **Bugs found by the tests before freezing:** the report would have said "184 before
+  round 2" instead of 176, and an H1/H3 report would have had empty H2 sections. Both
+  were fixed before the code was frozen.
+
+**Details the plan left open for H2**, decided before seeing any returns:
+- Order sizes use the decision row's close. Fills use the next open.
+- If a coin isn't trading when its position must close, the order waits until it trades
+  again. New or larger positions are skipped, not opened late.
+- Missing funding is charged when the gap ends, on the largest value held during it.
 
 ## Open issues
 

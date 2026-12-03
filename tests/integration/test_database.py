@@ -7,6 +7,9 @@ from alembic.autogenerate import compare_metadata
 from alembic.migration import MigrationContext
 from sqlalchemy import URL, Engine, select, text
 
+from conftest import TEST_PREFIX, require_test_database
+
+from signalbot.config import DatabaseSettings
 from signalbot.db.models import Base, Candle
 from signalbot.db.repository import MissingRange, Repository, Series, WriteResult
 from signalbot.db.session import CollectorAlreadyRunning, collector_lock, migrate
@@ -53,7 +56,22 @@ def test_migration_matches_models(engine: Engine) -> None:
 
 
 def test_migrating_twice_is_safe(database_url: URL, engine: Engine) -> None:
+    require_test_database(database_url, DatabaseSettings().db)
     migrate(database_url)
+
+
+def test_only_a_temporary_test_database_is_ever_used(database_url: URL, engine: Engine) -> None:
+    real = DatabaseSettings().db
+    assert database_url.database != real
+    assert database_url.database.startswith(TEST_PREFIX)
+    with engine.connect() as connection:
+        assert connection.scalar(text("SELECT current_database()")) == database_url.database
+    for wrong in (real, "crypto_signals", "postgres", TEST_PREFIX, "other_test_db"):
+        with pytest.raises(RuntimeError, match="isn't a temporary test database"):
+            require_test_database(database_url.set(database=wrong), real)
+    # Even a test-looking name is refused if it's the real database's name.
+    with pytest.raises(RuntimeError, match="isn't a temporary test database"):
+        require_test_database(database_url, database_url.database)
 
 
 def test_repeated_write_changes_nothing(repo: Repository) -> None:

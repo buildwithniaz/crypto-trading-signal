@@ -11,16 +11,27 @@ from datetime import timedelta
 import pandas as pd
 
 from signalbot.features.funding import funding_features
-from signalbot.features.indicators import atr, ema, macd, relative_volume, rsi, true_range
+from signalbot.features.indicators import (
+    atr,
+    channel,
+    ema,
+    macd,
+    past_return,
+    relative_volume,
+    rsi,
+    true_range,
+)
 from signalbot.features.patterns import candlesticks
 from signalbot.features.structure import market_structure, swings, zones
-from signalbot.features.timeframes import STEPS, build_bars, latest_known
+from signalbot.features.timeframes import BAR, STEPS, build_bars, latest_known
 from signalbot.features.vwap import anchored_vwap, session_vwap
 from signalbot.marketdata.funding import FundingHistory, empty_funding
 from signalbot.marketdata.oi import STATUS_CODES, OpenInterestHistory
 
 OI_PERIOD = timedelta(hours=4)
 ALL = ("15m", "30m", "1h", "4h")
+RETURN_DAYS = (7, 30)
+CHANNEL_BARS = (60, 120)
 
 
 @dataclass(frozen=True)
@@ -106,6 +117,31 @@ def _structure(context: Context) -> pd.DataFrame:
 def _zones(context: Context) -> pd.DataFrame:
     bars = context.current
     return zones(bars, swings(bars, STEPS[context.timeframe]), atr(bars))
+
+
+@feature("returns", ("15m",))
+def _returns(context: Context) -> pd.DataFrame:
+    """Bars are on a regular grid, so each step back is exactly 15 minutes."""
+    close = context.current["close"]
+    return pd.DataFrame(
+        {
+            f"return_{days}d": past_return(close, pd.Timedelta(days=days) // BAR)
+            for days in RETURN_DAYS
+        }
+    )
+
+
+@feature("channels", ("4h",))
+def _channels(context: Context) -> pd.DataFrame:
+    return pd.concat(
+        [
+            channel(context.current, length)
+            .add_prefix("channel_")
+            .add_suffix(f"_{length}")
+            for length in CHANNEL_BARS
+        ],
+        axis=1,
+    )
 
 
 @feature("vwap", ("15m",))

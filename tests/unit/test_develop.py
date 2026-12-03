@@ -19,6 +19,7 @@ from signalbot.research import develop, hold_run, run
 from signalbot.research.buyhold import buy_and_hold
 from signalbot.research.dataset import Dataset, build_dataset
 from signalbot.research.dev_report import (
+    HOLDOUT_NOTE,
     ExtraResult,
     diagnostic,
     fill_checks,
@@ -29,6 +30,7 @@ from signalbot.research.dev_report import (
 )
 from signalbot.research.develop import RunInfo, Study
 from signalbot.research.metrics import Period
+from signalbot.research.promotion import Check
 from signalbot.research.report import DataSource, Report, write_report
 from signalbot.research.trials import TrialLog
 from signalbot.research.walkforward import Fold
@@ -313,7 +315,9 @@ def test_full_report(
     assert text.index("## Result") < text.index("## Data sources")
     assert "**24 rule variants**" in text
     assert "OI survivorship bias" in text
-    assert "The holdout hasn't been opened" in text
+    assert HOLDOUT_NOTE in text
+    for wrong in ("still unused", "untouched", "hasn't been opened"):
+        assert wrong not in text
     # The explanation of the old bug is the only place that can say "nan".
     assert text.count("`nan`") == 1
     assert "nan" not in text.lower().replace("finance", "").replace("`nan`", "")
@@ -332,6 +336,20 @@ def test_full_report(
 
 
 # --- the dataset and the real run ----------------------------------------------------
+
+
+def test_both_results_use_the_approved_holdout_wording(study: Study) -> None:
+    result = study.run(A)
+    for checks in ([], [Check("x", False, "")]):
+        result.checks = checks
+        text = " ".join(summary([result], {}, 24))
+        assert ("**A-1h passed every" in text) == (not checks)
+        assert text.count(HOLDOUT_NOTE) == 1
+        assert "unused" not in text
+    assert HOLDOUT_NOTE == (
+        "No strategy backtests have been run on the holdout. Some data from those dates "
+        "was used for data-quality checks and early watchlist work."
+    )
 
 
 def test_dataset_keeps_only_signals_from_listed_months() -> None:
@@ -465,7 +483,7 @@ def test_markets_do_not_depend_on_strategies() -> None:
 def test_excluded_candles_and_the_uncertain_list_are_always_reported(study: Study) -> None:
     result = study.run(A)
     excluded = load_excluded_candles()
-    lines = run._excluded(excluded)
+    lines = run.excluded_section(excluded, always_included=True)
     rows = [line for line in lines if line.startswith("| 20")]
     assert len(rows) == sum(len(times) for times in excluded.values())
     assert "| 2025-01-14 13:30 | every coin |" in rows

@@ -176,6 +176,32 @@ def test_report_needs_bias_sources_and_one_period() -> None:
         make_report()
 
 
+def test_a_report_without_trade_strategies_needs_a_period(tmp_path: Path) -> None:
+    with pytest.raises(ValueError, match="same period"):
+        make_report()
+    text = write(
+        tmp_path, make_report(period=PERIOD, summary=["Summary."], sections=["Section."])
+    )
+    assert f"**Period:** {PERIOD.start:%Y-%m-%d %H:%M} to {PERIOD.end:%Y-%m-%d %H:%M}" in text
+    assert "Summary." in text and "Section." in text and "## Data sources" in text
+    for wrong in ("## Results", "## Signal frequency", "95% ranges"):
+        assert wrong not in text
+
+
+def test_the_period_must_match_and_never_changes_a_report_with_strategies(
+    tmp_path: Path,
+) -> None:
+    strategy = made_up_strategy()
+    with pytest.raises(ValueError, match="same period"):
+        make_report(strategy, period=Period(PERIOD.start, PERIOD.end + DAY))
+    without = write(tmp_path, make_report(strategy))
+    assert write(tmp_path, make_report(strategy, period=PERIOD)) == without
+    assert (
+        "**The more variants are tried, the more likely it is that one looks good by luck.** "
+        "The 95% ranges below don't correct for this.\n"
+    ) in without
+
+
 def test_same_results_give_the_same_files(tmp_path: Path) -> None:
     for name in ("a", "b"):
         write(tmp_path / name, make_report(made_up_strategy()))

@@ -51,6 +51,24 @@ def atr(bars: pd.DataFrame, length: int = 14) -> pd.Series:
     return _wilder(true_range(bars), length).where(bars["close"].notna())
 
 
+def past_return(close: pd.Series, bars: int) -> pd.Series:
+    """The return over exactly this many bars. NaN if either close is missing."""
+    return close / close.shift(bars) - 1
+
+
+def channel(bars: pd.DataFrame, length: int) -> pd.DataFrame:
+    """The highest high and lowest low of the previous bars, excluding this one.
+
+    Every one of them is needed.
+    """
+    return pd.DataFrame(
+        {
+            "high": bars["high"].shift(1).rolling(length).max(),
+            "low": bars["low"].shift(1).rolling(length).min(),
+        }
+    )
+
+
 def relative_volume(volume: pd.Series, length: int = 20) -> pd.Series:
     """Volume divided by the average of the previous bars, excluding this one."""
     average = volume.shift(1).rolling(length).mean()
