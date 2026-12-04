@@ -19,6 +19,21 @@ reviews on, with at most 10 a day.
 - **The claude Pro login expires on 2026-12-31.** Until the user signs in again, every
   review is saved as "no review". This doesn't change any rule.
 
+## Gaps while observing
+
+Recorded as they happen. A gap never changes a rule. Each missed 4h close is in the
+bot's own records and in `/stats`.
+
+- **2026-12-03 20:17 UTC to 2026-12-04 09:11 UTC.** The collector and the bot both stopped
+  about 10 minutes after observation started. Neither logged an error or a stop. The PC
+  didn't restart. Most likely cause: they had been started from inside a Claude Code
+  session, and ended when it tidied up. This isn't proven. The first try at restarting
+  from the desktop launcher left no trace. They were restarted at 09:11 UTC by opening
+  the same launcher through Explorer, so they don't depend on any session. Missed 4h
+  closes: 2026-12-04 00:00, 04:00 and 08:00 UTC (20:00 had already been recorded as
+  missed). The daily summary for 2026-12-04 wasn't sent. The collector caught up within
+  two minutes, with no missing data.
+
 These details were decided while building the code, **before observation started**.
 They don't change any rule in [live-observation-plan.md](live-observation-plan.md),
 which was committed by itself first (`d22b7bf`). They're fixed from now on, like the
