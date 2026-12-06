@@ -33,6 +33,14 @@ bot's own records and in `/stats`.
   closes: 2026-12-04 00:00, 04:00 and 08:00 UTC (20:00 had already been recorded as
   missed). The daily summary for 2026-12-04 wasn't sent. The collector caught up within
   two minutes, with no missing data.
+- **2026-12-04 22:15 UTC to 2026-12-06 11:36 UTC.** The PC was powered off from the
+  user's Windows account at 22:15 UTC. The bot's last scan was 2026-12-04 20:00 UTC, and
+  the collector's last run was 22:02 UTC. Windows started again at 2026-12-05 13:12 UTC,
+  then had an unexpected restart at 13:56 UTC. Nothing starts the programs automatically
+  after a restart, and the PC was in Modern Standby for most of the time until
+  2026-12-06 11:34 UTC. The programs were started again at 11:36 UTC. Missed 4h closes:
+  nine, from 2026-12-05 00:00 to 2026-12-06 08:00 UTC. They weren't scanned afterwards,
+  and won't be: a missed close stays missed.
 
 These details were decided while building the code, **before observation started**.
 They don't change any rule in [live-observation-plan.md](live-observation-plan.md),
