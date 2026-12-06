@@ -12,6 +12,9 @@ $PSNativeCommandUseErrorActionPreference = $false
 $root = Split-Path $PSScriptRoot -Parent
 Set-Location $root
 $started = Get-Date
+# Keep each start's output, so a start nobody watched (at sign-in) can be checked later.
+New-Item -ItemType Directory -Force (Join-Path $root 'logs') | Out-Null
+Start-Transcript -Path (Join-Path $root 'logs\start_all.log') -Append | Out-Null
 
 function Write-Step([string]$text) { Write-Host "`n== $text" -ForegroundColor Cyan }
 
@@ -57,10 +60,12 @@ foreach ($program in 'collector', 'bot') {
     Remove-Item (Join-Path $root "logs\stop-$program.request") -ErrorAction SilentlyContinue
 }
 $windows = [ordered]@{ collector = @('run', 'Crypto collector'); bot = @('bot', 'Crypto bot') }
+$botWasRunning = $false
 foreach ($program in $windows.Keys) {
     $command, $title = $windows[$program]
     if ((Get-Program $command).Count -gt 0) {
         Write-Host "The $program is already running."
+        if ($program -eq 'bot') { $botWasRunning = $true }
         continue
     }
     # The output is also saved, so a failure can be read after the window closes.
@@ -72,7 +77,8 @@ foreach ($program in $windows.Keys) {
 Write-Step 'Checking'
 $log = Join-Path $root 'logs\bot.log'
 $deadline = (Get-Date).AddSeconds(90)
-$ready = $false
+# A bot that was already running has nothing new to wait for.
+$ready = $botWasRunning
 while (-not $ready -and (Get-Date) -lt $deadline) {
     Start-Sleep -Seconds 3
     if (Test-Path $log) {

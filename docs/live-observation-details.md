@@ -42,6 +42,34 @@ bot's own records and in `/stats`.
   nine, from 2026-12-05 00:00 to 2026-12-06 08:00 UTC. They weren't scanned afterwards,
   and won't be: a missed close stays missed.
 
+## Changes while observing
+
+None of these changes a strategy rule, the review prompt, the model, a limit or any
+strategy code. Each needed the user's approval.
+
+- **2026-12-06, auto-start at sign-in (approved by the user).** A Task Scheduler task,
+  "Start Crypto Bot at sign-in", runs the desktop launcher "Start Crypto Bot.cmd" one
+  minute after the user signs in to Windows (`scripts/register_autostart.ps1`). The
+  Start script skips a program that's already running, and now also saves its output
+  in `logs/start_all.log`. Tested at 11:43 and 11:47 UTC with both programs running:
+  the same processes before and after, and no second copy. The running bot and
+  collector weren't restarted.
+- **2026-12-06, no standby from the buttons while plugged in (approved by the user).**
+  In Windows' Balanced plan, on AC power, the power button, lid and sleep button now do
+  nothing. Battery settings are unchanged, so on battery the power button still
+  starts standby, which pauses the bot. Holding the power button down still forces
+  the PC off. The standby events since 2026-12-05 were all started by the power
+  button (event 506, reason 1), with the lid open and the PC on battery.
+- **Planned, not built: a Telegram alert after missed closes.** It waits until after
+  T6's first rebalance (2026-12-07 00:00 UTC) and the user's approval. When the bot
+  starts and records missed 4h closes, it sends one plain message (no label, as it isn't
+  a signal) listing them in UTC and Dhaka time, saying they won't be scanned, and
+  giving the uptime share. A close missed or failed while the bot is running gets the
+  same alert. Each message has a fixed key made from the closes, so a restart never
+  repeats it. It goes through the message log like every other message. No database
+  change is needed. The restart would happen through the Stop and Start scripts,
+  between 4h closes, and be recorded here.
+
 These details were decided while building the code, **before observation started**.
 They don't change any rule in [live-observation-plan.md](live-observation-plan.md),
 which was committed by itself first (`d22b7bf`). They're fixed from now on, like the
