@@ -50,21 +50,19 @@ def oi_read(oi: float | None, price_chg: float | None) -> str:
 def final_signal(symbol: str, c: Candidate, ctx: Context, now: datetime, valid_until: datetime) -> tuple[str, str]:
     """Returns (photo caption, full detail text)."""
     arrow = "🟢 LONG" if c.direction == "LONG" else "🔴 SHORT"
-    tps = "\n".join(f"TP{k}: {p(px)}  ({r:.1f}R) — {name}" for k, ((name, px), r) in enumerate(zip(c.targets, c.target_r), 1))
-    if len(c.targets) < 5:
-        missing = f"TP{len(c.targets) + 1}" + ("-TP5" if len(c.targets) < 4 else "")
-        tps += f"\n({missing}: no further real liquidity level, so none given)"
+    tps = "\n".join(f"{p(px)}   ({r:.1f}R)" for (_, px), r in zip(c.targets, c.target_r, strict=True))
     in_zone = ctx.price is not None and min(c.entry_low, c.entry_high) <= ctx.price <= max(c.entry_low, c.entry_high)
-    entry_note = "price is IN the zone now" if in_zone else "limit order: wait for price to come back to the zone"
+    entry_note = "price is in the zone now" if in_zone else "limit order: wait for price to return"
     caption = (
-        f"{LABEL}\n\n"
-        f"{coin(symbol)} — {arrow}  | FINAL SIGNAL\n"
-        f"Price: {p(ctx.price)}\n"
-        f"Entry zone: {p(min(c.entry_low, c.entry_high))} – {p(max(c.entry_low, c.entry_high))} (mid {p(c.entry)})\n"
-        f"Stop loss: {p(c.stop)}  ({c.risk_pct:.2%} risk)\n"
-        f"{tps}\n"
-        f"Valid until: {dhaka(valid_until)} ({entry_note})\n"
-        f"Signal time: {dhaka(now)}"
+        f"{coin(symbol)}\n"
+        f"{arrow}\n\n"
+        f"ENTRY PRICE\n{p(c.entry)}\n"
+        f"(zone {p(min(c.entry_low, c.entry_high))} – {p(max(c.entry_low, c.entry_high))})\n\n"
+        f"TARGETS\n{tps}\n\n"
+        f"S.L\n{p(c.stop)}   ({c.risk_pct:.2%})\n\n"
+        f"Valid until {dhaka(valid_until)} · {entry_note}\n"
+        f"Now {p(ctx.price)} · sent {dhaka(now)}\n\n"
+        f"{LABEL}\nFull analysis in the reply below ⤵️"
     )
     swept = ", ".join(c.swept)
     checklist = "\n".join(f"• {k}: {v}" for k, v in c.checklist.items())
@@ -83,7 +81,9 @@ def final_signal(symbol: str, c: Candidate, ctx: Context, now: datetime, valid_u
         f"4) Entry is in the {'discount' if c.direction == 'LONG' else 'premium'} of the 1H range "
         f"{p(c.range_low)}–{p(c.range_high)} (EQ {p(c.equilibrium)}){' and in OTE' if c.ote else ''}.\n"
         + (f"5) Order block: {p(c.order_block[0])}–{p(c.order_block[1])}\n" if c.order_block else "")
-        + f"\nInvalidation: price reaching {p(c.stop)}, or TP1 reached before entry (then the signal is cancelled).\n\n"
+        + "\nWhy these targets (each is resting liquidity):\n"
+        + "\n".join(f"TP{k}: {p(px)} — {name}" for k, (name, px) in enumerate(c.targets, 1))
+        + f"\n\nInvalidation: price reaching {p(c.stop)}, or TP1 reached before entry (then the signal is cancelled).\n\n"
         f"Futures data:\n• Funding: {fund}\n• Open interest: {oi_read(ctx.oi_change_4h, ctx.price_change_4h)}\n"
         f"• BTC: {ctx.btc}\n• ETH: {ctx.eth}\n• News: {ctx.news}\n"
         f"• Sessions open now: {', '.join(ctx.sessions) or 'none'}\n\n"

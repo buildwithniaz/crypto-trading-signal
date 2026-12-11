@@ -202,8 +202,8 @@ def test_messages_carry_label_and_chart_draws(tmp_path):
     now = datetime(2026, 12, 10, 12, 0, 30, tzinfo=UTC)
     cap, detail = messages.final_signal("BTC/USDT:USDT", c, messages.Context(price=c.entry_high + 1), now,
                                         now + timedelta(hours=2))
-    assert cap.startswith(messages.LABEL) and len(cap) <= 1024
-    assert "Stop loss" in cap and "TP1" in cap and "Checklist" in detail
+    assert messages.LABEL in cap and len(cap) <= 1024
+    assert "S.L" in cap and "TARGETS" in cap and "Checklist" in detail and "TP1" in detail
     png = chart.draw("BTC/USDT:USDT", fr["15m"], c, tmp_path / "c.png")
     assert png.exists() and png.stat().st_size > 10_000
 
