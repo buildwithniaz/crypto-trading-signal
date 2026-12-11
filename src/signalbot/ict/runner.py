@@ -98,10 +98,13 @@ class Analyst:
             for res in results:
                 if res.watch:
                     watches.append((sym, res.watch))
-                if not res.candidate:
-                    reasons[res.reason] = reasons.get(res.reason, 0) + 1
-                    continue
-                found.append((sym, snap, res.candidate))
+                if res.candidate:
+                    found.append((sym, snap, res.candidate))
+            if not any(r.candidate or r.watch for r in results):
+                # One reason per coin: the side that matches the 4H trend is the one that matters.
+                why = next((r.reason for r in results if r.reason != "4H bias conflict"), "4H bias conflict")
+                reasons[why] = reasons.get(why, 0) + 1
+        watches.sort(key=lambda x: x[1].distance_atr)
         self.last_reasons, self.last_watches, self.last_scanned = reasons, watches, len(snaps)
 
         for sym, snap, c in sorted(found, key=lambda x: -x[2].best_r):

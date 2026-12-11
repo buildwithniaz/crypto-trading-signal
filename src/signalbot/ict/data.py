@@ -14,7 +14,7 @@ log = logging.getLogger(__name__)
 
 SOURCE = "binanceusdm (public REST via ccxt)"
 TF_MINUTES = {"1m": 1, "5m": 5, "15m": 15, "1h": 60, "4h": 240, "1d": 1440, "1w": 10080}
-STABLES = {"USDC", "FDUSD", "TUSD", "USDP", "DAI", "BUSD", "USDE", "USD1", "RLUSD", "PYUSD"}
+STABLES = {"XAUT", "PAXG", "USDC", "FDUSD", "TUSD", "USDP", "DAI", "BUSD", "USDE", "USD1", "RLUSD", "PYUSD"}
 ALWAYS = ("BTC/USDT:USDT", "ETH/USDT:USDT")
 
 
@@ -106,7 +106,11 @@ class Market:
             nxt = df["ts"].iat[-1] + pd.Timedelta(minutes=2 * TF_MINUTES[tf])
             if pd.Timestamp(now) < nxt and len(df) >= limit - 1:
                 return df
-        rows = self.ex.fetch_ohlcv(symbol, tf, limit=limit + 1)
+        try:
+            rows = self.ex.fetch_ohlcv(symbol, tf, limit=limit + 1)
+        except ccxt.NetworkError:
+            time.sleep(2)  # one retry: short network blips are common
+            rows = self.ex.fetch_ohlcv(symbol, tf, limit=limit + 1)
         df = closed_only(rows, tf, now)
         check_fresh(df, tf, now, symbol)
         self._cache[key] = (now, df)

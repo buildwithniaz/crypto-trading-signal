@@ -238,3 +238,10 @@ def test_rejected_marks_failed_and_continues():
     s.queue("a", "status", "x", now)
     flush(s, FakeTransport(error=Rejected("400")))
     assert s.db.execute("SELECT status FROM messages").fetchone()[0] == "failed"
+
+
+def test_watch_lists_only_near_triggers():
+    near = setup.Watch("LONG", ["x"], 99.0, trigger=101.0, price=100.0, atr=0.5)
+    far = setup.Watch("LONG", ["x"], 99.0, trigger=113.0, price=100.0, atr=0.5)
+    assert near.distance_atr == pytest.approx(2.0) and near.distance_atr <= setup.MAX_WATCH_ATR
+    assert far.distance_atr > setup.MAX_WATCH_ATR

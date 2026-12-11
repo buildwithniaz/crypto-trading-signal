@@ -107,11 +107,11 @@ def prealert(session: str, opens_at: datetime, watches: list[tuple[str, Watch]],
              scanned: int, news: list[str], btc: str) -> str:
     lines = [f"⏰ PRE-ALERT — {session} session opens {dhaka(opens_at)}", LABEL, ""]
     if watches:
-        lines.append("Developing setups (NOT signals — waiting for confirmation):")
+        lines.append("Developing setups, closest to confirmation first (NOT signals):")
         for sym, w in watches[:6]:
             lines.append(
                 f"\n{coin(sym)} — potential {w.direction}\n"
-                f"Price {p(w.price)}. Done: 4H bias, liquidity sweep at {p(w.sweep_price)} ({', '.join(w.swept[:2])}).\n"
+                f"Price {p(w.price)} ({w.distance_atr:.1f} ATR from trigger). Done: 4H bias, liquidity sweep at {p(w.sweep_price)} ({', '.join(w.swept[:2])}).\n"
                 f"Pending: 15m close {'above' if w.direction == 'LONG' else 'below'} {p(w.trigger)} (MSS), "
                 f"displacement + FVG, R:R check.\nSTATUS: WAIT FOR CONFIRMATION"
             )

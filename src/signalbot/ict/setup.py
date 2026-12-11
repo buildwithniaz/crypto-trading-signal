@@ -29,6 +29,7 @@ SWEEP_WINDOW = 24  # 15m bars (6 hours)
 MSS_FRESH = 3  # MSS must be in the last 3 closed 15m candles
 MIN_STOP, MAX_STOP = 0.004, 0.06
 MIN_BEST_R = 2.0
+MAX_WATCH_ATR = 3.0  # a developing setup is only listed if its MSS level is this close
 
 
 @dataclass(frozen=True)
@@ -86,6 +87,11 @@ class Watch:
     sweep_price: float
     trigger: float  # a 15m close beyond this would be the MSS
     price: float
+    atr: float = 0.0
+
+    @property
+    def distance_atr(self) -> float:
+        return abs(self.trigger - self.price) / self.atr if self.atr else float("inf")
 
 
 @dataclass
@@ -175,7 +181,7 @@ def find_long(
     trend1d, _ = st.structure(f1d, 2)
     trend1h, _ = st.structure(f1h, 2)
     if trend4h != "bull":
-        return Result(reason="4H bias conflict")
+        return Result(reason="4H trend unclear" if trend4h == "none" else "4H bias conflict")
 
     atr15 = st.atr(f15)
     a = float(atr15.iat[-1])
@@ -220,8 +226,10 @@ def find_long(
     price = float(closes[-1])
     if mss is None:
         if low_idx >= last - 8 and price > sweep_low:
-            w = Watch("SHORT" if short else "LONG", swept, sweep_low, ref.price, price)
-            return Result(watch=w, reason="waiting for MSS")
+            w = Watch("SHORT" if short else "LONG", swept, sweep_low, ref.price, price, a)
+            if w.distance_atr <= MAX_WATCH_ATR:
+                return Result(watch=w, reason="waiting for MSS")
+            return Result(reason="swept, but MSS level is far away")
         return Result(reason="no MSS/CHOCH")
     if mss < last - MSS_FRESH + 1:
         return Result(reason="MSS too old (not fresh)")
