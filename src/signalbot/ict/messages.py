@@ -52,7 +52,7 @@ def final_signal(symbol: str, c: Candidate, ctx: Context, now: datetime, valid_u
     arrow = "🟢 LONG" if c.direction == "LONG" else "🔴 SHORT"
     tps = "\n".join(f"TP{k}: {p(px)}  ({r:.1f}R) — {name}" for k, ((name, px), r) in enumerate(zip(c.targets, c.target_r), 1))
     if len(c.targets) < 5:
-        missing = f"TP{len(c.targets) + 1}" + (f"-TP5" if len(c.targets) < 4 else "")
+        missing = f"TP{len(c.targets) + 1}" + ("-TP5" if len(c.targets) < 4 else "")
         tps += f"\n({missing}: no further real liquidity level, so none given)"
     in_zone = ctx.price is not None and min(c.entry_low, c.entry_high) <= ctx.price <= max(c.entry_low, c.entry_high)
     entry_note = "price is IN the zone now" if in_zone else "limit order: wait for price to come back to the zone"
