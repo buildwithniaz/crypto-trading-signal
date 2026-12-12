@@ -41,6 +41,11 @@ bot's own records and in `/stats`.
   2026-12-06 11:34 UTC. The programs were started again at 11:36 UTC. Missed 4h closes:
   nine, from 2026-12-05 00:00 to 2026-12-06 08:00 UTC. They weren't scanned afterwards,
   and won't be: a missed close stays missed.
+- **2026-12-12 14:03 UTC to 18:11 UTC: the move to a new PC.** The collector and the bot
+  were stopped on the old PC at 14:03 UTC, and the database was backed up afterwards, at
+  15:53 UTC. They were started on the new PC at 18:11 UTC. Missed 4h close: 2026-12-12
+  16:00 UTC. It won't be scanned afterwards. The collector caught up within a minute,
+  and by 18:18 UTC all 126 series were fresh. See "Changes while observing".
 
 ## Changes while observing
 
@@ -60,6 +65,17 @@ strategy code. Each needed the user's approval.
   starts standby, which pauses the bot. Holding the power button down still forces
   the PC off. The standby events since 2026-12-05 were all started by the power
   button (event 506, reason 1), with the lid open and the PC on battery.
+- **2026-12-12, moved to a new PC (approved by the user).** The same Claude account
+  (Pro login, no API key), the same rules, review model (`claude-opus-5-5`), review
+  prompt, limits and code: no file in `src`, `config` or `research` has changed since
+  the config commit `e25d253`. The observation continues, with the same start, earliest
+  end and hard stop. The code came from a git bundle, and the database from
+  `crypto_signals_2026-12-12_155331Z.dump` (checksum matched, TimescaleDB 2.28.3,
+  migration 0009). The full test suite passed on the new PC (1,858 tests). Before the
+  start, the old PC's programs were stopped and its sign-in tasks turned off. Both
+  programs were started from the desktop launcher through Explorer. The auto-start
+  task and the AC power button settings were set up again on the new PC. The Claude
+  login there expires on 2027-01-11, which replaces the 2026-12-31 date above.
 - **Planned, not built: a Telegram alert after missed closes.** It waits until after
   T6's first rebalance (2026-12-07 00:00 UTC) and the user's approval. When the bot
   starts and records missed 4h closes, it sends one plain message (no label, as it isn't
