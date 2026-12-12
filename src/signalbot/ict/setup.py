@@ -160,11 +160,13 @@ def _targets(f15, f1h, f1d, entry, risk, range_high, after_idx, short) -> list[t
         cands.append((f"previous day {side}", float(f1d["high"].iat[-1])))
     cands.append((f"1H range {side}", range_high))
     del after_idx
-    cands = sorted((n, p) for n, p in cands if p > entry + 0.5 * risk)
+    # a target must pay at least 1R after costs: a 0.6R TP1 only moves the stop to entry too early
+    floor = entry + risk + abs(entry) * ROUND_TRIP_COST
+    cands = sorted((n, p) for n, p in cands if p >= floor)
     cands.sort(key=lambda x: x[1])
     out: list[tuple[str, float]] = []
     for name, p in cands:
-        if out and p - out[-1][1] < 0.3 * risk:
+        if out and p - out[-1][1] < 0.5 * risk:
             continue
         out.append((name, p))
     return out[:5]

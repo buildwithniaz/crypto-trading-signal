@@ -36,6 +36,16 @@ def _tag(ax, y: float, text: str, color: str) -> None:
                 fontweight="bold", bbox={"boxstyle": "square,pad=0.25", "fc": color, "ec": color})
 
 
+def _spread(tags: list[tuple[float, str]], gap: float) -> list[tuple[float, str, str]]:
+    """Tag positions (y, text, colour), moved apart by at least `gap`, keeping the order."""
+    items = sorted(((float(y), _fmt(y), c) for y, c in tags), key=lambda t: t[0])
+    ys = [t[0] for t in items]
+    for i in range(1, len(ys)):
+        ys[i] = max(ys[i], ys[i - 1] + gap)
+    shift = (sum(t[0] for t in items) - sum(ys)) / len(ys)  # re-centre around the true prices
+    return [(y + shift, t[1], t[2]) for y, t in zip(ys, items, strict=True)]
+
+
 def _label(ax, x: float, y: float, text: str, color: str, va: str = "center") -> None:
     ax.text(x, y, text, fontsize=8.5, color=color, fontweight="bold", va=va, ha="left",
             bbox={"boxstyle": "round,pad=0.2", "fc": "white", "ec": "none", "alpha": 0.8})
@@ -124,17 +134,17 @@ def draw(symbol: str, f15: pd.DataFrame, c: Candidate, path: Path, bars: int = 8
     ax.annotate("", xy=(px[-1], py[-1]), xytext=(px[-2], py[-2]),
                 arrowprops={"arrowstyle": "-|>", "color": ENTRY_C, "lw": 1.3}, zorder=5)
 
-    # right-axis price tags
-    _tag(ax, df["close"].iat[-1], _fmt(df["close"].iat[-1]), "#131722")
-    _tag(ax, c.entry, _fmt(c.entry), ENTRY_C)
-    _tag(ax, c.stop, _fmt(c.stop), SL_C)
-    for _, p in c.targets:
-        _tag(ax, p, _fmt(p), TP_C)
 
     # frame
     prices = [c.stop, c.sweep_price, *[p for _, p in c.targets], df["low"].min(), df["high"].max()]
     span = max(prices) - min(prices)
     ax.set_ylim(min(prices) - span * 0.06, max(prices) + span * 0.06)
+    # right-axis price tags, pushed apart so they never overlap
+    tags = [(df["close"].iat[-1], "#131722"), (c.entry, ENTRY_C), (c.stop, SL_C),
+            *[(p, TP_C) for _, p in c.targets]]
+    lo, hi = ax.get_ylim()
+    for y, text, color in _spread(tags, 0.032 * (hi - lo)):
+        _tag(ax, y, text, color)
     ax.set_xlim(-1, right)
     ticks = list(range(0, n, 16))
     ax.set_xticks(ticks, [df["ts"].iat[i].tz_convert("Asia/Dhaka").strftime("%H:%M\n%d %b") for i in ticks])
