@@ -41,6 +41,18 @@ bot's own records and in `/stats`.
   2026-12-06 11:34 UTC. The programs were started again at 11:36 UTC. Missed 4h closes:
   nine, from 2026-12-05 00:00 to 2026-12-06 08:00 UTC. They weren't scanned afterwards,
   and won't be: a missed close stays missed.
+- **2026-12-07 09:45 UTC to 2026-12-11 09:07 UTC (added on 2026-12-12, from the
+  database).** The bot and the collector were both off, apart from under a minute at
+  2026-12-11 03:12 UTC. The cause wasn't recorded at the time. Missed 4h closes: 24, from
+  2026-12-07 12:00 to 2026-12-11 08:00 UTC, all recorded as missed. The bot also
+  restarted on 2026-12-11 at 10:50 UTC, which missed no close.
+- **2026-12-11 11:32 to 14:18 UTC, and 2026-12-12 02:32 to 05:27 UTC (added on
+  2026-12-12, from the database).** The collector made no updates in either period, and
+  the bot didn't scan the 2026-12-11 12:00 and 2026-12-12 04:00 UTC closes. Neither
+  program restarted, so the old PC was most likely asleep. This isn't proven. **These
+  two closes have no record at all,** so `/stats` doesn't count them as missed: the bot
+  records missed closes only when it starts, or within 15 minutes of the close. They
+  weren't scanned, and won't be.
 - **2026-12-12 14:03 UTC to 18:11 UTC: the move to a new PC.** The collector and the bot
   were stopped on the old PC at 14:03 UTC, and the database was backed up afterwards, at
   15:53 UTC. They were started on the new PC at 18:11 UTC. Missed 4h close: 2026-12-12
