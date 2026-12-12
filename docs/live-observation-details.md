@@ -67,7 +67,7 @@ strategy code. Each needed the user's approval.
   button (event 506, reason 1), with the lid open and the PC on battery.
 - **2026-12-12, moved to a new PC (approved by the user).** The same Claude account
   (Pro login, no API key), the same rules, review model (`claude-opus-5-5`), review
-  prompt, limits and code: no file in `src`, `config` or `research` has changed since
+  prompt, limits and code: no file in `src` or `config` has changed since
   the config commit `e25d253`. The observation continues, with the same start, earliest
   end and hard stop. The code came from a git bundle, and the database from
   `crypto_signals_2026-12-12_155331Z.dump` (checksum matched, TimescaleDB 2.28.3,
