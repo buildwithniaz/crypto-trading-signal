@@ -58,6 +58,28 @@ bot's own records and in `/stats`.
   15:53 UTC. They were started on the new PC at 18:11 UTC. Missed 4h close: 2026-12-12
   16:00 UTC. It won't be scanned afterwards. The collector caught up within a minute,
   and by 18:18 UTC all 126 series were fresh. See "Changes while observing".
+- **2026-12-13 and 2026-12-14: six outages on the new PC.** The bot was off for these
+  times (UTC), and the collector with it:
+
+  | From | To | Cause | Missed 4h close |
+  |---|---|---|---|
+  | 12-13 02:26 | 12-13 03:25 | Unexpected shutdown | None |
+  | 12-13 04:10 | 12-13 04:17 | Normal restart from the Start menu | None |
+  | 12-13 06:24 | 12-13 07:45 | Unexpected shutdown | None |
+  | 12-13 10:31 | 12-13 11:20 | Unexpected shutdown | None |
+  | 12-13 21:53 | 12-14 02:34 | Unexpected shutdown | **12-14 00:00** |
+  | 12-14 10:55 | 12-14 11:22 | Unexpected shutdown | None |
+
+  The PC is a desktop with no battery. Windows recorded no crash code or crash dump for
+  the five unexpected shutdowns, so power cuts are the most likely cause. This isn't
+  proven. Before the fourth one, the internet had already failed at 2026-12-13 20:02 UTC,
+  just after the 20:00 scan, so there was no market data or Telegram from then until
+  2026-12-14 02:34 UTC. The bot and the collector started again each time.
+- **Missed T6 rebalance: Monday 2026-12-14 00:00 UTC.** It fell in the fourth unexpected
+  shutdown. The close is recorded as missed, wasn't scanned afterwards, and won't be, so
+  T6 chose no new positions that week. Its open position (AKE, from 2026-12-07) continues
+  until its stop or the next rebalance, on 2026-12-21 at 00:00 UTC. The daily summary
+  for 2026-12-14 was sent late, at 02:35 UTC.
 
 ## Changes while observing
 
