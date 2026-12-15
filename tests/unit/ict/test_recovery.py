@@ -51,7 +51,7 @@ def test_report_after_power_cut_with_signal_outcomes(tmp_path):
     a.recovered(NOW)
     [text] = reports(store)
     assert "SYSTEM RECOVERY REPORT" in text and "was not running" in text
-    assert "Gap: 5h 0m, about 19 scans missed" in text
+    assert "Gap: 5h 0m, 19 scans missed" in text
     assert "SUI/USDT LONG: stop loss" in text and "-1.00R" in text
     assert "BTC/USDT: -5.00%" in text and "ETH/USDT: +5.00%" in text and "Biggest movers: SOL/USDT +20.0%" in text
     assert "NOT sent late" in text and "UNTESTED" not in text
@@ -85,3 +85,19 @@ def test_events_carry_their_candle_time_and_late_ones_are_marked():
     assert times[1] == datetime(2026, 12, 10, 12, 2, tzinfo=UTC)  # TP1
     assert recovery.late_note(times[0], times[0] + timedelta(minutes=3)) == ""
     assert "PAST EVENT" in recovery.late_note(times[0], times[0] + timedelta(hours=1))
+
+
+def test_missed_scans_are_counted_and_new_signals_left_out(tmp_path):
+    store = Store(":memory:")
+    a = analyst(tmp_path, store)
+    good = datetime(2026, 12, 15, 17, 45, 46, tzinfo=UTC)
+    back = datetime(2026, 12, 15, 18, 30, 39, tzinfo=UTC)  # 18:00 and 18:15 failed
+    store.add_signal({"setup_key": "new", "symbol": "CFG/USDT:USDT", "direction": "LONG",
+                      "created_at": iso(back), "data_ts": iso(back), "source": "x", "entry": 1.0, "stop": 0.9,
+                      "targets": [["t", 1.2]], "status": "pending", "valid_until": iso(back + timedelta(hours=2)),
+                      "checked_to": iso(back), "details": {}})
+    a.recovered(good)
+    a.recovered(back)
+    [text] = reports(store)
+    assert "Gap: 44m, 2 scans missed." in text
+    assert "CFG" not in text.split("Price change")[0] and "none open or finished" in text

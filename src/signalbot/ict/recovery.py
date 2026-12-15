@@ -53,6 +53,10 @@ def _change(frame: pd.DataFrame, since: datetime) -> float | None:
     return float(frame["close"].iat[-1] / closed["close"].iat[-1] - 1)
 
 
+def _floor(t: datetime, step: timedelta) -> datetime:
+    return t - (t - t.replace(hour=0, minute=0, second=0, microsecond=0)) % step
+
+
 def _signal_line(r: sqlite3.Row, start: datetime) -> str | None:
     name = f"{coin(r['symbol'])} {r['direction']}"
     closed = r["closed_at"] and parse(r["closed_at"]) >= start
@@ -71,7 +75,10 @@ def _signal_line(r: sqlite3.Row, start: datetime) -> str | None:
 def report(start: datetime, now: datetime, *, alive_until: datetime | None, at_startup: bool,
            signals: list[sqlite3.Row], frames: dict[str, pd.DataFrame], btc_text: str, scanned: int,
            skipped: int) -> str:
-    missed = max(0, int((now - start) / timedelta(minutes=15)) - 1)
+    # 15m scan times strictly between the last good scan and this one
+    step = timedelta(minutes=15)
+    missed = max(0, round((_floor(now, step) - _floor(start, step)) / step) - 1)
+    signals = [r for r in signals if parse(r["created_at"]) < now]  # not the ones this scan just sent
     lines = ["🛠 SYSTEM RECOVERY REPORT", ""]
     lines.append(f"Last good scan: {dhaka(start)}")
     if at_startup:
@@ -82,13 +89,13 @@ def report(start: datetime, now: datetime, *, alive_until: datetime | None, at_s
     else:
         lines.append("The analyst kept running, but scans had no market data (internet or Binance problem).")
     lines.append(f"Scanning again since: {dhaka(now)}")
-    lines.append(f"Gap: {duration(now - start)}, about {missed} scans missed.")
+    lines.append(f"Gap: {duration(now - start)}, {missed} scan{'' if missed == 1 else 's'} missed.")
 
     lines.append("\nSignals during the gap:")
     sig = [x for x in (_signal_line(r, start) for r in signals) if x]
     lines += sig or ["• none open or finished"]
     if sig:
-        lines.append("Updates marked ⏪ above are past events. Nothing was traded: this analyst never places orders. "
+        lines.append("Any update marked ⏪ is a past event. Nothing was traded: this analyst never places orders. "
                      "If you entered a signal yourself, check your exchange.")
 
     lines.append("\nPrice change during the gap:")
