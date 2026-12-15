@@ -1,4 +1,4 @@
-"""The 24/7 loop: scan after every 15m close, monitor signals every minute, session pre-alerts,
+"""The 24/7 loop: scan after every 1H close, monitor signals every minute, session pre-alerts,
 daily and weekly reports. Run with:  uv run python -m signalbot.ict
 """
 
@@ -24,7 +24,7 @@ DATA = ROOT / "data" / "ict"
 STOP_FILE = DATA / "STOP"
 log = logging.getLogger("signalbot.ict")
 
-VALID_FOR = timedelta(hours=2)  # entry window for the limit order
+VALID_FOR = timedelta(hours=8)  # entry window for the limit order (2h while the trigger was 15m)
 MAX_SAME_SIDE = 3  # correlated exposure cap: open signals in one direction
 FUNDING_BLOCK, FUNDING_WARN = 0.001, 0.0003
 
@@ -33,8 +33,7 @@ def trend_text(frames: dict[str, pd.DataFrame]) -> tuple[str, float, str]:
     """(1H trend word, 4h % change, summary) for BTC/ETH context."""
     t1h, _ = structure(frames["1h"], 2)
     t4h, _ = structure(frames["4h"], 2)
-    f15 = frames["15m"]
-    chg = f15["close"].iat[-1] / f15["close"].iat[-17] - 1
+    chg = setup.change_4h(frames["trigger"])
     words = {"bull": "bullish", "bear": "bearish", "none": "unclear"}
     return t1h, chg, f"4H {words[t4h]}, 1H {words[t1h]}, {chg:+.2%} last 4h"
 
@@ -102,7 +101,7 @@ class Analyst:
         if btc is None:
             log.error("BTC data missing or stale: no signals this scan")
             return False
-        self.frames = {s: snap.frames["15m"] for s, snap in snaps.items()}
+        self.frames = {s: snap.frames["trigger"] for s, snap in snaps.items()}
         self.skipped = len(self.universe) - len(snaps)
         btc_t1h, btc_chg, self.btc_text = trend_text(btc.frames)
         eth_text = trend_text(eth.frames)[2] if eth else "n/a"
@@ -165,7 +164,7 @@ class Analyst:
         return True
 
     def publish(self, sym, snap, c: setup.Candidate, now, *, btc_text, eth_text, news_text) -> None:
-        f15 = snap.frames["15m"]
+        f15 = snap.frames["trigger"]
         price = self.market.last_price(sym)
         d = 1 if c.direction == "LONG" else -1
         if (price - c.stop) * d <= 0 or (price - c.targets[0][1]) * d >= 0:
@@ -173,7 +172,7 @@ class Analyst:
             return
         ctx = messages.Context(
             funding=snap.funding, oi_change_4h=snap.oi_change_4h,
-            price_change_4h=f15["close"].iat[-1] / f15["close"].iat[-17] - 1,
+            price_change_4h=setup.change_4h(f15),
             btc=btc_text, eth=eth_text, news=news_text, price=price, sessions=active_sessions(now),
         )
         if snap.funding is not None and snap.funding * d >= FUNDING_WARN:
@@ -218,6 +217,8 @@ class Analyst:
 
     # ---------- session pre-alerts and reports ----------
     def prealerts(self, now: datetime) -> None:
+        if not self.last_scanned:
+            return  # nothing scanned yet since starting: no setups to report
         for s, opens in upcoming_opens(now, timedelta(minutes=40)):
             if opens - now < timedelta(minutes=20):
                 continue
@@ -267,7 +268,7 @@ class Analyst:
 
     # ---------- loop ----------
     def tick(self, now: datetime) -> None:
-        bar = now.replace(minute=now.minute - now.minute % 15, second=0, microsecond=0)
+        bar = now.replace(minute=0, second=0, microsecond=0)  # one scan per 1H close
         good = False
         if self.last_scan_bar != bar and now - bar >= timedelta(seconds=20):
             self.last_scan_bar = bar
@@ -277,7 +278,7 @@ class Analyst:
             except Exception:  # noqa: BLE001
                 log.exception("scan failed")
             log.info("scan took %.0fs", time.monotonic() - t0)
-            self.prealerts(now)
+        self.prealerts(now)  # every tick: an hourly scan could miss the 20-40 minute window
         try:
             self.monitor(now)
         except Exception:  # noqa: BLE001
@@ -307,7 +308,7 @@ def main() -> None:
     analyst.resume(DATA)
     now = datetime.now(UTC)
     analyst.store.queue(f"start|{iso(now)}", "status",
-                        "🤖 ICT analyst started. Scanning the top 50 Binance futures coins + BTC/ETH every 15 minutes.\n"
+                        "🤖 ICT analyst started. Scanning the top 50 Binance futures coins + BTC/ETH every hour, on 1H candles.\n"
                         + messages.LABEL, now)
     STOP_FILE.unlink(missing_ok=True)
     while not STOP_FILE.exists():

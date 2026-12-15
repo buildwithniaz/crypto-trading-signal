@@ -71,10 +71,10 @@ def final_signal(symbol: str, c: Candidate, ctx: Context, now: datetime, valid_u
     detail = (
         f"{coin(symbol)} {c.direction} — analysis\n\n"
         f"Bias: 4H {c.bias_4h}, Daily {c.bias_1d}, 1H {c.trend_1h}\n"
-        f"Timeframes: 1D / 4H / 1H / 15M\n\n"
+        f"Timeframes: 1D / 4H / 1H" + ("" if c.tf == "1H" else f" / {c.tf.upper()}") + "\n\n"
         f"ICT/SMC story:\n"
-        f"1) 15m swept liquidity at {p(c.sweep_price)} ({swept}) and closed back inside.\n"
-        f"2) {c.mss_kind}: a 15m close broke {p(c.mss_level)} with {c.displacement_atr:.1f} ATR displacement "
+        f"1) {c.tf} swept liquidity at {p(c.sweep_price)} ({swept}) and closed back inside.\n"
+        f"2) {c.mss_kind}: a {c.tf} close broke {p(c.mss_level)} with {c.displacement_atr:.1f} ATR displacement "
         f"and {c.rvol:.1f}x average volume.\n"
         f"3) The move left a fair value gap {p(min(c.entry_low, c.entry_high))}–{p(max(c.entry_low, c.entry_high))}; "
         f"entry at its midpoint (CE).\n"
@@ -93,7 +93,7 @@ def final_signal(symbol: str, c: Candidate, ctx: Context, now: datetime, valid_u
         f"{warn}\n\n"
         f"Costs assumed: 0.05% taker fee + 0.02% slippage each side (R values are after costs).\n"
         f"Position size: risk a fixed small % of your account; size = risk amount ÷ distance to stop.\n"
-        f"Data: Binance USDT-M futures, last closed 15m candle {dhaka(c.data_ts.to_pydatetime())} (open time).\n"
+        f"Data: Binance USDT-M futures, last closed {c.tf} candle {dhaka(c.data_ts.to_pydatetime())} (open time).\n"
         f"Re-check the chart before entering. Nothing is guaranteed."
     )
     return caption, detail
@@ -112,7 +112,7 @@ def prealert(session: str, opens_at: datetime, watches: list[tuple[str, Watch]],
             lines.append(
                 f"\n{coin(sym)} — potential {w.direction}\n"
                 f"Price {p(w.price)} ({w.distance_atr:.1f} ATR from trigger). Done: 4H bias, liquidity sweep at {p(w.sweep_price)} ({', '.join(w.swept[:2])}).\n"
-                f"Pending: 15m close {'above' if w.direction == 'LONG' else 'below'} {p(w.trigger)} (MSS), "
+                f"Pending: {w.tf} close {'above' if w.direction == 'LONG' else 'below'} {p(w.trigger)} (MSS), "
                 f"displacement + FVG, R:R check.\nSTATUS: WAIT FOR CONFIRMATION"
             )
     else:
@@ -122,5 +122,5 @@ def prealert(session: str, opens_at: datetime, watches: list[tuple[str, Watch]],
         lines.append("\nWhy most coins don't qualify: " + "; ".join(f"{k} ({v})" for k, v in top))
     lines.append(f"\nBTC: {btc}")
     lines.append("High-impact USD news next 24h: " + (", ".join(news) if news else "none listed"))
-    lines.append("\nThe scan keeps running every 15 minutes through the session.")
+    lines.append("\nThe scan keeps running every hour, on 1H candles, through the session.")
     return "\n".join(lines)

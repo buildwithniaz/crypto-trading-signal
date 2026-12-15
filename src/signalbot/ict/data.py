@@ -136,9 +136,9 @@ class Market:
         frames = {
             "1d": self.candles(symbol, "1d", 120, now),
             "4h": self.candles(symbol, "4h", 200, now),
-            "1h": self.candles(symbol, "1h", 200, now),
-            "15m": self.candles(symbol, "15m", 300, now),
+            "trigger": self.candles(symbol, "1h", 300, now),
         }
+        frames["1h"] = frames["trigger"].iloc[-200:].reset_index(drop=True)
         snap = Snapshot(symbol, now, frames)
         try:
             snap.funding = float(self.ex.fetch_funding_rate(symbol)["fundingRate"])

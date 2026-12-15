@@ -154,7 +154,7 @@ def draw(symbol: str, f15: pd.DataFrame, c: Candidate, path: Path, bars: int = 8
     for s in ax.spines.values():
         s.set_visible(False)
 
-    fig.text(0.03, 0.975, f"{symbol.split(':')[0]}  ·  15m  ·  {c.direction}", fontsize=15, fontweight="bold",
+    fig.text(0.03, 0.975, f"{symbol.split(':')[0]}  ·  {c.tf}  ·  {c.direction}", fontsize=15, fontweight="bold",
              color=SL_C if short else TP_C, va="top",
              bbox={"boxstyle": "round,pad=0.35", "fc": "white", "ec": TEXT, "lw": 1.2})
     fig.text(0.03, 0.925, "Untested ICT setup · Bangladesh time · the dashed path is the plan, not a prediction",

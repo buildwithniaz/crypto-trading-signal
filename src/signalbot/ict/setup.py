@@ -2,15 +2,16 @@
 
 LONG (shorts are the same rules on a price-mirrored chart, see `mirror`):
   1. 4H structure is bullish (HTF bias).
-  2. A 15m candle swept sell-side liquidity in the last 6 hours (previous day/week low,
-     Asian session low, 1H swing low, equal lows or a 15m swing low) and closed back above it.
-  3. After the sweep low, a 15m close broke the swing high that led into the sweep
+  2. A trigger candle (1H since 2026-12-16, 15m before) swept sell-side liquidity in the last 24 candles
+     (previous day/week low, Asian session low, 1H swing low, equal lows or a trigger-candle swing low)
+     and closed back above it.
+  3. After the sweep low, a trigger-candle close broke the swing high that led into the sweep
      (MSS/CHOCH) in one of the last 3 closed candles, with displacement >= 1.5 ATR and
      volume at least average.
   4. That leg left a bullish fair value gap that hasn't been filled. Entry = its midpoint (CE).
   5. Entry is in the discount half of the 1H dealing range (last 72 hours).
   6. Stop below the sweep low (+0.1 ATR). Stop distance 0.4%-6%.
-  7. Targets are real liquidity above: 15m/1H swing highs not yet taken, equal highs,
+  7. Targets are real liquidity above: trigger-candle/1H swing highs not yet taken, equal highs,
      previous day/week high, dealing-range high. At least one of TP1-TP3 must pay >= 2R
      after fees and slippage.
 Only closed candles are used.
@@ -25,8 +26,9 @@ import pandas as pd
 from signalbot.ict import structure as st
 
 ROUND_TRIP_COST = 0.0014  # 2 x 0.05% taker fee + 2 x 0.02% slippage, as a fraction of price
-SWEEP_WINDOW = 24  # 15m bars (6 hours)
-MSS_FRESH = 3  # MSS must be in the last 3 closed 15m candles
+TRIGGER = "1h"  # timeframe of the sweep, MSS and FVG (15m until 2026-12-16)
+SWEEP_WINDOW = 24  # trigger candles (24 hours on 1H)
+MSS_FRESH = 3  # MSS must be in the last 3 closed trigger candles
 MIN_STOP, MAX_STOP = 0.004, 0.06
 MIN_BEST_R = 2.0
 MAX_WATCH_ATR = 3.0  # a developing setup is only listed if its MSS level is this close
@@ -66,7 +68,8 @@ class Candidate:
     rvol: float
     displacement_atr: float
     atr15: float
-    data_ts: pd.Timestamp  # open time of the last closed 15m candle used
+    data_ts: pd.Timestamp  # open time of the last closed trigger candle used
+    tf: str = "15m"  # trigger timeframe label, such as 1H
     checklist: dict[str, str] = field(default_factory=dict)
 
     @property
@@ -85,9 +88,10 @@ class Watch:
     direction: str
     swept: list[str]
     sweep_price: float
-    trigger: float  # a 15m close beyond this would be the MSS
+    trigger: float  # a trigger-candle close beyond this would be the MSS
     price: float
     atr: float = 0.0
+    tf: str = "15m"
 
     @property
     def distance_atr(self) -> float:
@@ -106,6 +110,17 @@ def mirror(df: pd.DataFrame) -> pd.DataFrame:
     out["open"], out["close"] = -df["open"], -df["close"]
     out["high"], out["low"] = -df["low"], -df["high"]
     return out
+
+
+def bar_label(frame: pd.DataFrame) -> str:
+    """'15m' or '1H', from the spacing of the candles."""
+    step = frame["ts"].iat[1] - frame["ts"].iat[0]
+    return "1H" if step == pd.Timedelta(hours=1) else f"{int(step / pd.Timedelta(minutes=1))}m"
+
+
+def change_4h(frame: pd.DataFrame) -> float:
+    n = int(pd.Timedelta(hours=4) / (frame["ts"].iat[-1] - frame["ts"].iat[-2]))
+    return float(frame["close"].iat[-1] / frame["close"].iat[-1 - n] - 1)
 
 
 def _trend_word(trend: str, short: bool) -> str:
@@ -129,7 +144,7 @@ def _liquidity_below(f15: pd.DataFrame, f1h: pd.DataFrame, f1d: pd.DataFrame, sh
             out.append(Level(f"previous week {side} (PW{side[0].upper()})", float(prev_week["low"].min()), week_start))
     day0 = f15["ts"].iat[-1].normalize()
     asia = f15[(f15["ts"] >= day0) & (f15["ts"] < day0 + pd.Timedelta(hours=6))]
-    if len(asia) == 24:
+    if len(asia) == pd.Timedelta(hours=6) / (f15["ts"].iat[-1] - f15["ts"].iat[-2]):
         out.append(Level(f"Asian session {side}", float(asia["low"].min()), day0 + pd.Timedelta(hours=6)))
     for s in st.swings(f1h, 3):
         if s.kind == "low" and s.confirmed_at < len(f1h):
@@ -140,7 +155,7 @@ def _liquidity_below(f15: pd.DataFrame, f1h: pd.DataFrame, f1d: pd.DataFrame, sh
         known = f15["ts"].iat[max(s.confirmed_at for s in lows15 if abs(s.price - p) <= 0.1 * a)]
         out.append(Level(f"equal {side}s", p, known))
     for s in lows15:
-        out.append(Level(f"15m swing {side}", s.price, f15["ts"].iat[s.confirmed_at]))
+        out.append(Level(f"{bar_label(f15)} swing {side}", s.price, f15["ts"].iat[s.confirmed_at]))
     del hi
     return out
 
@@ -149,7 +164,7 @@ def _targets(f15, f1h, f1d, entry, risk, range_high, after_idx, short) -> list[t
     side = "low" if short else "high"
     cands: list[tuple[str, float]] = []
     for s in st.untaken([s for s in st.swings(f15, 3) if s.kind == "high"], f15, len(f15) - 1):
-        cands.append((f"15m swing {side}", s.price))
+        cands.append((f"{bar_label(f15)} swing {side}", s.price))
     for s in st.untaken([s for s in st.swings(f1h, 3) if s.kind == "high"], f1h, len(f1h) - 1):
         cands.append((f"1H swing {side}", s.price))
     highs15 = [s for s in st.swings(f15, 3) if s.kind == "high"][-20:]
@@ -228,7 +243,7 @@ def find_long(
     price = float(closes[-1])
     if mss is None:
         if low_idx >= last - 8 and price > sweep_low:
-            w = Watch("SHORT" if short else "LONG", swept, sweep_low, ref.price, price, a)
+            w = Watch("SHORT" if short else "LONG", swept, sweep_low, ref.price, price, a, bar_label(f15))
             if w.distance_atr <= MAX_WATCH_ATR:
                 return Result(watch=w, reason="waiting for MSS")
             return Result(reason="swept, but MSS level is far away")
@@ -309,12 +324,13 @@ def find_long(
         displacement_atr=disp,
         atr15=a,
         data_ts=f15["ts"].iat[-1],
+        tf=bar_label(f15),
     )
     cand.checklist = {
         "HTF trend (4H)": "Verified",
         "Daily trend": "Agrees" if trend1d == "bull" else "Not aligned (" + cand.bias_1d + ")",
         "Liquidity sweep": "Verified",
-        "CHOCH / MSS (15m)": "Verified",
+        f"CHOCH / MSS ({cand.tf})": "Verified",
         "Displacement": f"Verified ({disp:.1f} ATR)",
         "FVG": "Verified",
         "Order block": "Found" if ob else "None",
@@ -341,7 +357,8 @@ def _unmirror(c: Candidate) -> Candidate:
 
 def analyse(frames: dict[str, pd.DataFrame]) -> list[Result]:
     """Both directions for one coin. Returns [long_result, short_result]."""
-    f15, f1h, f4h, f1d = frames["15m"], frames["1h"], frames["4h"], frames["1d"]
+    f15 = frames["trigger"] if "trigger" in frames else frames["15m"]
+    f1h, f4h, f1d = frames["1h"], frames["4h"], frames["1d"]
     long = find_long(f15, f1h, f4h, f1d)
     short = find_long(mirror(f15), mirror(f1h), mirror(f4h), mirror(f1d), short=True)
     if short.candidate:

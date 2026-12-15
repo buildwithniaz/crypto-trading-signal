@@ -4,7 +4,8 @@ Tracking rule (fixed, so results are comparable):
 - Entry is a limit at the zone midpoint. If TP1 or the stop is reached first, or the
   validity window ends, the signal is cancelled and doesn't count as a trade.
 - Exit 1/3 at TP1, 1/3 at TP2, the rest at TP3 (split equally if there are fewer targets).
-- After TP1 the stop moves to entry; after TP2 it moves to TP1. Max hold 48 hours.
+- After TP1 the stop moves to entry; after TP2 it moves to TP1. Max hold 48 hours for 15m signals,
+  8 days for 1H signals (24 times the entry window).
 - If one 1m candle touches both the stop and a target, the stop is assumed first.
 """
 
@@ -20,7 +21,7 @@ import pandas as pd
 from signalbot.ict.setup import ROUND_TRIP_COST
 from signalbot.ict.store import iso, parse
 
-MAX_HOLD = timedelta(hours=48)
+HOLD_PER_ENTRY_HOUR = 24  # max hold = 24 x the entry window: 2h -> 48h (15m), 8h -> 192h (1H)
 
 
 @dataclass
@@ -46,6 +47,7 @@ def step(row: sqlite3.Row | dict, candles: pd.DataFrame) -> tuple[dict, list[Eve
     plan = shares(len(targets))
     events: list[Event] = []
     valid_until = parse(s["valid_until"])
+    max_hold = (valid_until - parse(s["created_at"])) * HOLD_PER_ENTRY_HOUR if s.get("created_at") else timedelta(hours=48)
 
     def beyond(price: float, level: float) -> bool:  # price reached level in trade direction
         return (price - level) * d >= 0
@@ -107,11 +109,11 @@ def step(row: sqlite3.Row | dict, candles: pd.DataFrame) -> tuple[dict, list[Eve
                 events.append(Event("🏁 Final tracked target reached. Trade complete.",
                                     f"Result for the tracked plan: {total:+.2f}R after costs."))
                 break
-            if s["filled_at"] and t - parse(s["filled_at"]) >= MAX_HOLD:
+            if s["filled_at"] and t - parse(s["filled_at"]) >= max_hold:
                 r = s["remaining"] * (c["close"] - entry) * d / risk
                 total = s["realised_r"] + r - cost_r
-                s.update(status="closed", closed_at=iso(t), result_r=total, remaining=0.0, close_reason="48h time exit")
-                events.append(Event("⏱ 48 hours passed — tracked plan closes at market.",
+                s.update(status="closed", closed_at=iso(t), result_r=total, remaining=0.0, close_reason=f"{max_hold / timedelta(hours=1):.0f}h time exit")
+                events.append(Event(f"⏱ {max_hold / timedelta(hours=1):.0f}h passed — tracked plan closes at market.",
                                     f"Result: {total:+.2f}R after costs."))
                 break
     stamp()

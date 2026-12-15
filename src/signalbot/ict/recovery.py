@@ -3,7 +3,7 @@
 What it can say honestly:
 - when the last good scan ran and when scanning works again (known times),
 - what the tracked signals did meanwhile (the monitor replays the missed 1m candles),
-- how far BTC, ETH and the biggest movers went (from 15m candles, if the gap is under ~3 days).
+- how far BTC, ETH and the biggest movers went (from trigger candles: 1H covers about 12 days).
 Setups that may have formed during the gap are never sent late: their entries are stale.
 """
 
@@ -19,7 +19,8 @@ from signalbot.ict.messages import coin
 from signalbot.ict.sessions import dhaka
 from signalbot.ict.store import parse
 
-GAP = timedelta(minutes=35)  # two or more missed 15m scans; one missed scan is not reported
+SCAN_EVERY = timedelta(hours=1)
+GAP = timedelta(minutes=95)  # at least one missed hourly scan
 LATE = timedelta(minutes=5)  # a monitor event older than this is a past event, not live news
 
 
@@ -46,8 +47,8 @@ def late_note(at: datetime | None, now: datetime) -> str:
 
 
 def _change(frame: pd.DataFrame, since: datetime) -> float | None:
-    """Close of the last 15m candle that had closed by `since` → latest close."""
-    closed = frame[frame["ts"] + pd.Timedelta(minutes=15) <= pd.Timestamp(since)]
+    """Close of the last candle that had closed by `since` → latest close."""
+    closed = frame[frame["ts"] + (frame["ts"].iat[-1] - frame["ts"].iat[-2]) <= pd.Timestamp(since)]
     if closed.empty or len(closed) == len(frame):
         return None
     return float(frame["close"].iat[-1] / closed["close"].iat[-1] - 1)
@@ -75,8 +76,8 @@ def _signal_line(r: sqlite3.Row, start: datetime) -> str | None:
 def report(start: datetime, now: datetime, *, alive_until: datetime | None, at_startup: bool,
            signals: list[sqlite3.Row], frames: dict[str, pd.DataFrame], btc_text: str, scanned: int,
            skipped: int) -> str:
-    # 15m scan times strictly between the last good scan and this one
-    step = timedelta(minutes=15)
+    # scan times strictly between the last good scan and this one
+    step = SCAN_EVERY
     missed = max(0, round((_floor(now, step) - _floor(start, step)) / step) - 1)
     signals = [r for r in signals if parse(r["created_at"]) < now]  # not the ones this scan just sent
     lines = ["🛠 SYSTEM RECOVERY REPORT", ""]
@@ -102,7 +103,7 @@ def report(start: datetime, now: datetime, *, alive_until: datetime | None, at_s
     moves = {s: _change(f, start) for s, f in frames.items()}
     for s in ("BTC/USDT:USDT", "ETH/USDT:USDT"):
         m = moves.get(s)
-        lines.append(f"• {coin(s)}: " + ("n/a (gap too long for 15m data)" if m is None else f"{m:+.2%}"))
+        lines.append(f"• {coin(s)}: " + ("n/a (gap too long for the saved candles)" if m is None else f"{m:+.2%}"))
     big = sorted(((abs(m), s, m) for s, m in moves.items() if m is not None and not s.startswith(("BTC/", "ETH/"))),
                  reverse=True)[:3]
     if big:
