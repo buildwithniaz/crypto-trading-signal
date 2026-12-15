@@ -13,7 +13,7 @@ from __future__ import annotations
 import json
 import sqlite3
 from dataclasses import dataclass
-from datetime import timedelta
+from datetime import datetime, timedelta
 
 import pandas as pd
 
@@ -27,6 +27,7 @@ MAX_HOLD = timedelta(hours=48)
 class Event:
     what: str
     extra: str = ""
+    at: datetime | None = None  # open time of the 1m candle where it happened
 
 
 def shares(n_targets: int) -> list[float]:
@@ -49,7 +50,15 @@ def step(row: sqlite3.Row | dict, candles: pd.DataFrame) -> tuple[dict, list[Eve
     def beyond(price: float, level: float) -> bool:  # price reached level in trade direction
         return (price - level) * d >= 0
 
+    t = None
+
+    def stamp() -> None:
+        for e in events:
+            if e.at is None:
+                e.at = t
+
     for _, c in candles.iterrows():
+        stamp()
         t = c["ts"].to_pydatetime()
         hi, lo = (c["high"], c["low"]) if d == 1 else (c["low"], c["high"])  # favourable, adverse
         if s["status"] == "pending":
@@ -105,6 +114,7 @@ def step(row: sqlite3.Row | dict, candles: pd.DataFrame) -> tuple[dict, list[Eve
                 events.append(Event("⏱ 48 hours passed — tracked plan closes at market.",
                                     f"Result: {total:+.2f}R after costs."))
                 break
+    stamp()
     if len(candles):
         s["checked_to"] = iso(candles["ts"].iat[-1].to_pydatetime() + timedelta(minutes=1))
     changed = {k: v for k, v in s.items() if k in row.keys() and row[k] != v}

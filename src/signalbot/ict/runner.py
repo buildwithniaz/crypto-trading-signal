@@ -13,7 +13,7 @@ from pathlib import Path
 import pandas as pd
 from dotenv import load_dotenv
 
-from signalbot.ict import chart, messages, monitor, setup, telegram
+from signalbot.ict import chart, messages, monitor, recovery, setup, telegram
 from signalbot.ict.data import SOURCE, Market, StaleData
 from signalbot.ict.sessions import Calendar, active_sessions, dhaka, upcoming_opens
 from signalbot.ict.store import Store, iso, parse
@@ -53,9 +53,37 @@ class Analyst:
         self.last_watches: list[tuple[str, setup.Watch]] = []
         self.last_scanned = 0
         self.btc_text = "n/a"
+        self.frames: dict[str, pd.DataFrame] = {}
+        self.skipped = 0
+        # Recovery: when the last good scan ran, and whether this run has just started.
+        self.state_dir = DATA
+        self.last_good: datetime | None = None
+        self.alive_until: datetime | None = None
+        self.at_startup = False
+
+    def resume(self, state_dir: Path) -> None:
+        """Read when the previous run last scanned and was last alive, before the heartbeat is overwritten."""
+        self.state_dir = state_dir
+        self.alive_until = recovery.read_time(state_dir / "heartbeat.txt")
+        self.last_good = recovery.read_time(state_dir / "last_scan.txt") or self.alive_until
+        self.at_startup = True
+
+    def recovered(self, now: datetime) -> None:
+        """After a good scan: report the gap if two or more scans were missed, then remember this scan."""
+        start = self.last_good
+        if start is not None and now - start > recovery.GAP and self.store.flag(f"recovery|{iso(start)}", now):
+            rows = recovery.signals_touched(self.store.all_signals(), start)
+            text = recovery.report(start, now, alive_until=self.alive_until, at_startup=self.at_startup,
+                                   signals=rows, frames=self.frames, btc_text=self.btc_text,
+                                   scanned=self.last_scanned, skipped=self.skipped)
+            self.store.queue(f"recovery|{iso(start)}", "recovery", text, now)
+            log.warning("recovery report queued: gap since %s", iso(start))
+        self.last_good, self.at_startup = now, False
+        (self.state_dir / "last_scan.txt").write_text(iso(now))
 
     # ---------- scanning ----------
-    def scan(self, now: datetime) -> None:
+    def scan(self, now: datetime) -> bool:
+        """True if the scan had fresh BTC data, so the market was really checked."""
         if self.universe_at is None or now - self.universe_at > timedelta(hours=6):
             self.universe = self.market.universe(50)
             self.universe_at = now
@@ -73,7 +101,9 @@ class Analyst:
         eth = snaps.get("ETH/USDT:USDT")
         if btc is None:
             log.error("BTC data missing or stale: no signals this scan")
-            return
+            return False
+        self.frames = {s: snap.frames["15m"] for s, snap in snaps.items()}
+        self.skipped = len(self.universe) - len(snaps)
         btc_t1h, btc_chg, self.btc_text = trend_text(btc.frames)
         eth_text = trend_text(eth.frames)[2] if eth else "n/a"
         blocking = self.calendar.blocking(now)
@@ -132,6 +162,7 @@ class Analyst:
             side_count[c.direction] += 1
         log.info("scan done: %d coins, %d candidates, %d watches, reasons=%s",
                  len(snaps), len(found), len(watches), reasons)
+        return True
 
     def publish(self, sym, snap, c: setup.Candidate, now, *, btc_text, eth_text, news_text) -> None:
         f15 = snap.frames["15m"]
@@ -182,7 +213,7 @@ class Analyst:
             if changed:
                 self.store.update_signal(row["id"], **changed)
             for k, ev in enumerate(events):
-                text = messages.update(row["symbol"], row["direction"], ev.what, ev.extra)
+                text = recovery.late_note(ev.at, now) + messages.update(row["symbol"], row["direction"], ev.what, ev.extra)
                 self.store.queue(f"sig{row['id']}-ev-{iso(now)}-{k}", "update", text, now, reply_key=f"sig{row['id']}")
 
     # ---------- session pre-alerts and reports ----------
@@ -237,11 +268,12 @@ class Analyst:
     # ---------- loop ----------
     def tick(self, now: datetime) -> None:
         bar = now.replace(minute=now.minute - now.minute % 15, second=0, microsecond=0)
+        good = False
         if self.last_scan_bar != bar and now - bar >= timedelta(seconds=20):
             self.last_scan_bar = bar
             t0 = time.monotonic()
             try:
-                self.scan(now)
+                good = self.scan(now)
             except Exception:  # noqa: BLE001
                 log.exception("scan failed")
             log.info("scan took %.0fs", time.monotonic() - t0)
@@ -250,6 +282,11 @@ class Analyst:
             self.monitor(now)
         except Exception:  # noqa: BLE001
             log.exception("monitor failed")
+        if good:
+            try:
+                self.recovered(now)  # after the monitor, so signal updates from the gap are in the report
+            except Exception:  # noqa: BLE001
+                log.exception("recovery report failed")
         self.reports(now)
         telegram.flush(self.store, self.transport)
         (DATA / "heartbeat.txt").write_text(iso(now))
@@ -267,6 +304,7 @@ def main() -> None:
     for noisy in ("httpx", "httpcore", "urllib3"):
         logging.getLogger(noisy).setLevel(logging.WARNING)  # httpx logs URLs, which hold the token
     analyst = Analyst(transport=telegram.from_env())
+    analyst.resume(DATA)
     now = datetime.now(UTC)
     analyst.store.queue(f"start|{iso(now)}", "status",
                         "🤖 ICT analyst started. Scanning the top 50 Binance futures coins + BTC/ETH every 15 minutes.\n"
