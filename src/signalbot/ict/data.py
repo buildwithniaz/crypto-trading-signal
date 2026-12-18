@@ -156,6 +156,19 @@ class Market:
             snap.notes.append(f"OI unavailable ({type(error).__name__})")
         return snap
 
+    def daily_history(self, symbol: str, now: datetime, limit: int = 1000) -> pd.DataFrame:
+        """Long daily history for weekly/monthly structure. Not cached, so the 120-day frame the setups use
+        is never replaced by it."""
+        return closed_only(self.ex.fetch_ohlcv(symbol, "1d", limit=limit), "1d", now)
+
+    def taker_volume(self, symbol: str, now: datetime, limit: int = 48) -> pd.DataFrame:
+        """Closed 1h candles with the base volume bought by takers (Binance kline field 9), for CVD."""
+        rows = self.ex.fapiPublicGetKlines({"symbol": self.ex.market(symbol)["id"], "interval": "1h", "limit": limit + 1})
+        df = closed_only([[int(r[0]), *map(float, r[1:6])] for r in rows], "1h", now)
+        taker = {int(r[0]): float(r[9]) for r in rows}
+        df["taker_buy"] = [taker[int(t.timestamp() * 1000)] for t in df["ts"]]
+        return df
+
     def last_price(self, symbol: str) -> float:
         return float(self.ex.fetch_ticker(symbol)["last"])
 

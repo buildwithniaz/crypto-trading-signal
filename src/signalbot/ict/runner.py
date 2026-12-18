@@ -4,6 +4,7 @@ daily and weekly reports. Run with:  uv run python -m signalbot.ict
 
 from __future__ import annotations
 
+import json
 import logging
 import math
 import time
@@ -13,7 +14,7 @@ from pathlib import Path
 import pandas as pd
 from dotenv import load_dotenv
 
-from signalbot.ict import chart, messages, monitor, playbook, recovery, setup, telegram
+from signalbot.ict import chart, confluence, messages, monitor, playbook, recovery, setup, telegram
 from signalbot.ict.data import SOURCE, Market, StaleData
 from signalbot.ict.sessions import Calendar, active_sessions, dhaka, upcoming_opens
 from signalbot.ict.store import Store, iso, parse
@@ -203,12 +204,12 @@ class Analyst:
                 if why:
                     log.info("PLAYBOOK NO TRADE %s %s: %s", sym, s.direction, why)
                     continue
-                if self.publish_playbook(sym, f2, s, now, news):
+                if self.publish_playbook(sym, snap, f2, s, now, news):
                     open_syms.add(sym)
                     side_count[s.direction] += 1
         log.info("playbook scan done: %d coins, %d setups", len(snaps), found)
 
-    def publish_playbook(self, sym: str, f2: pd.DataFrame, s: playbook.Setup, now: datetime, news: str) -> bool:
+    def publish_playbook(self, sym: str, snap, f2: pd.DataFrame, s: playbook.Setup, now: datetime, news: str) -> bool:
         price = self.market.last_price(sym)
         d = 1 if s.direction == "LONG" else -1
         if (price - s.entry) * d <= 0:
@@ -231,6 +232,7 @@ class Analyst:
         })
         self.store.queue(f"sig{sid}", "signal", caption, now, photo=str(png))
         self.store.queue(f"sig{sid}-detail", "detail", detail, now, reply_key=f"sig{sid}")
+        self.add_extras(sid, sym, now, f2, snap.frames, s.direction, s.entry, snap.funding, snap.oi_change_4h)
         log.info("PLAYBOOK SIGNAL %s %s entry %.6g stop level %.6g", sym, s.direction, s.entry, s.stop_level)
         return True
 
@@ -267,7 +269,39 @@ class Analyst:
         })
         self.store.queue(f"sig{sid}", "signal", caption, now, photo=str(png))
         self.store.queue(f"sig{sid}-detail", "detail", detail, now, reply_key=f"sig{sid}")
+        self.add_extras(sid, sym, now, f15, snap.frames, c.direction, c.entry, snap.funding, snap.oi_change_4h)
         log.info("SIGNAL %s %s entry %.6g stop %.6g", sym, c.direction, c.entry, c.stop)
+
+    # ---------- extra confirmations (information only, never decide a signal) ----------
+    def add_extras(self, sid: int, sym: str, now: datetime, trigger: pd.DataFrame, frames: dict,
+                   direction: str, entry: float, funding: float | None, oi: float | None) -> None:
+        try:
+            inp = confluence.Inputs(trigger=trigger, h1=frames.get("trigger"), h4=frames.get("4h"),
+                                    funding=funding, oi_change_4h=oi)
+            for name, tf, n in (("m15", "15m", 200), ("m5", "5m", 200)):
+                try:
+                    setattr(inp, name, self.market.candles(sym, tf, n, now))
+                except Exception as error:  # noqa: BLE001
+                    inp.notes.append(f"{tf} unavailable ({type(error).__name__})")
+            try:
+                inp.d1_long = self.market.daily_history(sym, now)
+            except Exception as error:  # noqa: BLE001
+                inp.notes.append(f"long daily history unavailable ({type(error).__name__})")
+            try:
+                inp.taker = self.market.taker_volume(sym, now)
+            except Exception as error:  # noqa: BLE001
+                inp.notes.append(f"taker volume unavailable ({type(error).__name__})")
+            items = confluence.compute(inp, direction, entry)
+            row = self.store.db.execute("SELECT details FROM signals WHERE id=?", (sid,)).fetchone()
+            details = json.loads(row["details"])
+            details["extras"] = confluence.summary(items, direction)
+            self.store.update_signal(sid, details=json.dumps(details, default=str))
+            body = confluence.text(items, direction, messages.coin(sym))
+            if inp.notes:
+                body += "\nMissing data: " + "; ".join(inp.notes)
+            self.store.queue(f"sig{sid}-extras", "detail", body, now, reply_key=f"sig{sid}")
+        except Exception:  # noqa: BLE001 - extras must never stop or delay a signal
+            log.exception("extra confirmations failed for %s", sym)
 
     # ---------- monitoring ----------
     def monitor(self, now: datetime) -> None:
