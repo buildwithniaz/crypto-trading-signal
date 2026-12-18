@@ -60,6 +60,10 @@ class Store:
         self.db = sqlite3.connect(str(path))
         self.db.row_factory = sqlite3.Row
         self.db.executescript(SCHEMA)
+        # Second strategy (playbook) added 2026-12-18: older rows are ICT signals.
+        cols = {r["name"] for r in self.db.execute("PRAGMA table_info(signals)")}
+        if "strategy" not in cols:
+            self.db.execute("ALTER TABLE signals ADD COLUMN strategy TEXT NOT NULL DEFAULT 'ICT'")
         # Anything mid-send when we last stopped may have arrived: never resend it.
         self.db.execute("UPDATE messages SET status='unconfirmed' WHERE status='sending'")
         self.db.commit()
@@ -88,9 +92,12 @@ class Store:
         self.db.commit()
         return int(cur.lastrowid)
 
-    def open_signals(self) -> list[sqlite3.Row]:
+    def open_signals(self, strategy: str | None = "ICT") -> list[sqlite3.Row]:
+        """Open signals of one strategy (ICT by default, so the ICT limits never count playbook signals);
+        strategy=None gives every strategy."""
         return self.db.execute(
-            "SELECT * FROM signals WHERE status IN ('pending','active') ORDER BY id"
+            "SELECT * FROM signals WHERE status IN ('pending','active') AND (? IS NULL OR strategy=?) ORDER BY id",
+            (strategy, strategy),
         ).fetchall()
 
     def update_signal(self, sid: int, **fields) -> None:
@@ -98,14 +105,16 @@ class Store:
         self.db.execute(f"UPDATE signals SET {sets} WHERE id=?", (*fields.values(), sid))
         self.db.commit()
 
-    def signals_between(self, start: datetime, end: datetime) -> list[sqlite3.Row]:
+    def signals_between(self, start: datetime, end: datetime, strategy: str | None = "ICT") -> list[sqlite3.Row]:
         return self.db.execute(
-            "SELECT * FROM signals WHERE created_at >= ? AND created_at < ? ORDER BY id",
-            (iso(start), iso(end)),
+            "SELECT * FROM signals WHERE created_at >= ? AND created_at < ? AND (? IS NULL OR strategy=?) ORDER BY id",
+            (iso(start), iso(end), strategy, strategy),
         ).fetchall()
 
-    def all_signals(self) -> list[sqlite3.Row]:
-        return self.db.execute("SELECT * FROM signals ORDER BY id").fetchall()
+    def all_signals(self, strategy: str | None = "ICT") -> list[sqlite3.Row]:
+        return self.db.execute(
+            "SELECT * FROM signals WHERE (? IS NULL OR strategy=?) ORDER BY id", (strategy, strategy)
+        ).fetchall()
 
     # --- messages ---
     def queue(self, key: str, kind: str, text: str, now: datetime, photo: str | None = None,

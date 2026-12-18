@@ -13,7 +13,7 @@ import pandas as pd
 log = logging.getLogger(__name__)
 
 SOURCE = "binanceusdm (public REST via ccxt)"
-TF_MINUTES = {"1m": 1, "5m": 5, "15m": 15, "1h": 60, "4h": 240, "1d": 1440, "1w": 10080}
+TF_MINUTES = {"1m": 1, "5m": 5, "15m": 15, "1h": 60, "2h": 120, "4h": 240, "1d": 1440, "1w": 10080}
 STABLES = {"XAUT", "PAXG", "USDC", "FDUSD", "TUSD", "USDP", "DAI", "BUSD", "USDE", "USD1", "RLUSD", "PYUSD"}
 ALWAYS = ("BTC/USDT:USDT", "ETH/USDT:USDT")
 
