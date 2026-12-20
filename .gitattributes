@@ -1,3 +1,4 @@
 # The trial log is hash-chained, so Git must never change its line endings.
 docs/phase-2-trials.jsonl -text
 *.png binary
+*.npz binary

@@ -2,10 +2,9 @@
 
 from __future__ import annotations
 
-import importlib.util
+import hashlib
 import json
 from datetime import UTC, datetime, timedelta
-from pathlib import Path
 
 import numpy as np
 import pandas as pd
@@ -29,38 +28,22 @@ def _f4(n: int, seed: int) -> pd.DataFrame:
     return pd.DataFrame({"ts": ts, "open": o, "high": h, "low": lo, "close": c, "volume": 1.0})
 
 
-def _wf():
-    path = Path(r"D:\crypto-ict-test\walkforward\wf.py")
-    if not path.exists():
-        pytest.skip("backtest code not on this machine")
-    spec = importlib.util.spec_from_file_location("wf_bt", path)
-    mod = importlib.util.module_from_spec(spec)
-    import sys
-    argv, sys.argv = sys.argv, ["wf"]
-    try:
-        spec.loader.exec_module(mod)
-    finally:
-        sys.argv = argv
-    return mod
+# Made by the backtest code (D:\crypto-ict-test\walkforward\wf.py, st_signals with period 7, mult 4,
+# EMA 200) on the random walks below: sha256 of its signals from bar 250 and its up/down flips, and
+# the number of signals. The backtest code isn't in this repo, so its results are saved here.
+BACKTEST = [("7c5e9cf42543fb62", 13), ("8a7a5b667612b99f", 10), ("10047ae7326a3fbf", 16),
+            ("69c2dfc0fb5260fe", 16), ("1a187f1f8a587523", 17), ("b715c9eac0657cbf", 9),
+            ("7c520e1c98c3ea31", 15), ("5995e0bd44221a57", 7)]
+WARM = 250
 
 
 def test_live_signals_equal_the_backtest():
-    wf = _wf()
-    total = 0
-    for seed in range(8):
-        f = _f4(1200, seed)
-        d = {"h": f["high"].to_numpy(), "l": f["low"].to_numpy(), "c": f["close"].to_numpy(),
-             "full": np.ones(len(f), bool), "cache": {}}
-        pc = np.r_[np.nan, d["c"][:-1]]
-        d["tr"] = np.maximum(d["h"] - d["l"], np.maximum(np.abs(d["h"] - pc), np.abs(d["l"] - pc)))
-        sig, up, dn = wf.st_signals(d, dict(period=7, mult=4, ema=200, sl=3))
-        ind = st.indicators(f)
-        k = np.arange(len(f)) >= wf.WARM  # the backtest only signals from bar 250
-        assert np.array_equal(ind["sig"].to_numpy()[k], sig[k])
-        assert np.array_equal(ind["up"].to_numpy(), up) and np.array_equal(ind["dn"].to_numpy(), dn)
-        assert np.allclose(ind["atr"].to_numpy()[20:], wf.atr(d, 14)[20:])
-        total += int((sig[k] != 0).sum())
-    assert total > 0, "the random walks should give some signals to compare"
+    for seed, (want, count) in enumerate(BACKTEST):
+        ind = st.indicators(_f4(1200, seed))
+        sig = ind["sig"].to_numpy()[WARM:].astype(np.int8)
+        got = hashlib.sha256(sig.tobytes() + ind["up"].to_numpy().astype(np.int8).tobytes()
+                             + ind["dn"].to_numpy().astype(np.int8).tobytes()).hexdigest()[:16]
+        assert (got, int((sig != 0).sum())) == (want, count), f"seed {seed}"
 
 
 def _row(direction="LONG", entry=100.0, stop=94.0, bars=None, at=T0):

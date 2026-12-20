@@ -3,6 +3,11 @@
 The hashes were saved with the code at commit d1efd24, before the fix for
 slippage after missing candles. They cover every trade, skipped signal and
 equity value. If one changes, find out why. Don't just update it.
+
+The made-up market is loaded from a saved Windows copy (unchanged_market.npz), because
+make_market's np.exp and lognormal can differ by 1-2 ULP on Linux, which changes the hashes
+without any change to the backtest code. test_saved_market_still_matches_make_market checks
+that the saved copy and make_market still agree.
 """
 
 import hashlib
@@ -13,6 +18,7 @@ import numpy as np
 import pandas as pd
 import pytest
 from lookahead import BAR, START, make_market
+from unchanged_market import load as load_saved_market
 from test_backtest import COSTLY, DEFAULT
 
 from signalbot.backtest.engine import BacktestResult, RunOptions, run_backtest
@@ -54,7 +60,7 @@ Inputs = tuple[dict[str, CoinMarket], dict[str, pd.DataFrame]]
 @pytest.fixture(scope="module")
 def inputs() -> Inputs:
     """Real features from complete made-up candles. One coin stops trading twice."""
-    source = make_market(days=40, coins=COINS, seed=11)
+    source = load_saved_market()  # = make_market(days=40, coins=COINS, seed=11) on Windows
     times = pd.date_range(GRID_START, END, freq=BAR)
     random = np.random.default_rng(12)
     markets, signals = {}, {}
@@ -149,3 +155,16 @@ def test_buy_and_hold_changes_only_when_it_sells_to_cover_funding(
     assert fixed.lowest_cash >= 0
     assert fixed.highest_exposure <= 1
     assert fixed.cover_sales > 0
+
+
+def test_saved_market_still_matches_make_market() -> None:
+    """The saved copy must be what make_market makes, apart from last-digit float differences."""
+    saved, fresh = load_saved_market(), make_market(days=40, coins=COINS, seed=11)
+    assert saved.end == fresh.end
+    for name in COINS:
+        for kind in ("candles", "funding", "oi"):
+            a, b = getattr(saved, kind)[name], getattr(fresh, kind)[name]
+            assert a.index.equals(b.index)
+            pd.testing.assert_frame_equal(
+                pd.DataFrame(a), pd.DataFrame(b), check_exact=False, rtol=1e-12, atol=0
+            )
