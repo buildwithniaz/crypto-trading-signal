@@ -59,7 +59,10 @@ def _floor(t: datetime, step: timedelta) -> datetime:
 
 
 def _signal_line(r: sqlite3.Row, start: datetime) -> str | None:
-    tag = "[Playbook] " if "strategy" in r.keys() and r["strategy"] == "PB" else ""
+    strategy = r["strategy"] if "strategy" in r.keys() else "ICT"
+    if strategy == "ST-SHADOW":
+        return None  # silent SuperTrend trades over the cap: never in messages
+    tag = {"PB": "[Playbook] ", "ST": "[SuperTrend] "}.get(strategy, "")
     name = f"{tag}{coin(r['symbol'])} {r['direction']}"
     closed = r["closed_at"] and parse(r["closed_at"]) >= start
     if closed and r["status"] == "closed":

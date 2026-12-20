@@ -14,7 +14,7 @@ from pathlib import Path
 import pandas as pd
 from dotenv import load_dotenv
 
-from signalbot.ict import chart, confluence, messages, monitor, playbook, recovery, setup, telegram
+from signalbot.ict import chart, confluence, messages, monitor, recovery, setup, supertrend, telegram
 from signalbot.ict.data import SOURCE, Market, StaleData
 from signalbot.ict.sessions import Calendar, active_sessions, dhaka, upcoming_opens
 from signalbot.ict.store import Store, iso, parse
@@ -55,6 +55,7 @@ class Analyst:
         self.btc_text = "n/a"
         self.frames: dict[str, pd.DataFrame] = {}
         self.skipped = 0
+        self.st_bar: datetime | None = None
         # Recovery: when the last good scan ran, and whether this run has just started.
         self.state_dir = DATA
         self.last_good: datetime | None = None
@@ -162,79 +163,77 @@ class Analyst:
             side_count[c.direction] += 1
         log.info("scan done: %d coins, %d candidates, %d watches, reasons=%s",
                  len(snaps), len(found), len(watches), reasons)
-        if now.hour % 2 == 0:  # a 2h candle has just closed: the separate playbook strategy
-            try:
-                self.scan_playbook(now, snaps)
-            except Exception:  # noqa: BLE001
-                log.exception("playbook scan failed")
         return True
 
-    # ---------- playbook strategy (separate signals, limits and reports) ----------
-    def scan_playbook(self, now: datetime, snaps: dict) -> None:
-        open_rows = self.store.open_signals(playbook.STRATEGY)
-        open_syms = {r["symbol"] for r in open_rows}
-        side_count = {s: sum(r["direction"] == s for r in open_rows) for s in ("LONG", "SHORT")}
-        soon = self.calendar.next_events(now, playbook.NEWS_HOURS)
-        news = ("unknown (calendar unavailable)" if not self.calendar.known
-                else f"BLOCK: {soon[0].title} at {dhaka(soon[0].at)}" if soon
-                else f"no high-impact USD event in the next {playbook.NEWS_HOURS}h")
+    # ---------- SuperTrend strategy (WATCH ONLY: separate signals, limits and reports) ----------
+    def supertrend_tick(self, now: datetime) -> None:
+        """Once per 4h close: decide flips and new stops for open ST trades, then look for new signals."""
+        st = supertrend
+        bar = now.replace(hour=now.hour - now.hour % 4, minute=0, second=0, microsecond=0)
+        if self.st_bar == bar or now - bar < timedelta(seconds=20) or not self.universe:
+            return
+        self.st_bar = bar
+        open_rows = self.store.open_signals(st.STRATEGY) + self.store.open_signals(st.SHADOW)
+        coins = self.universe[:st.COINS]
+        inds: dict[str, pd.DataFrame] = {}
+        for sym in dict.fromkeys(coins + [r["symbol"] for r in open_rows]):
+            try:
+                ind = st.indicators(self.market.candles_uncached(sym, "4h", st.BARS, now))
+            except Exception as error:  # noqa: BLE001
+                log.warning("supertrend data %s: %s", sym, type(error).__name__)
+                continue
+            if ind["close_ts"].iat[-1] == pd.Timestamp(bar):
+                inds[sym] = ind
+            else:
+                log.warning("supertrend %s: newest 4h candle is not the one that just closed", sym)
+        stops = []
+        for row in open_rows:
+            if row["symbol"] not in inds:
+                continue  # its tracking waits at this 4h close until the data comes back
+            decs = st.decisions(row, inds[row["symbol"]])
+            if not decs:
+                continue
+            det = json.loads(row["details"])
+            det["bars"] = det.get("bars", []) + decs
+            det["decided_to"] = decs[-1][0]
+            self.store.update_signal(row["id"], details=json.dumps(det, default=str))
+            if row["strategy"] == st.STRATEGY and not any(d[1] for d in decs) and decs[-1][2] is not None:
+                stops.append((row["symbol"], row["direction"], decs[-1][2]))
+        if stops:
+            self.store.queue(f"st-stops|{iso(bar)}", "update", st.stops_text(stops, bar), now)
+        if now - bar > st.ENTRY_LATE:
+            log.warning("supertrend: 4h data too late for new entries")
+            return
+        open_coins = {r["symbol"] for r in open_rows}
+        side_count = {s: sum(r["direction"] == s for r in open_rows if r["strategy"] == st.STRATEGY)
+                      for s in ("LONG", "SHORT")}
         found = 0
-        for sym, snap in snaps.items():
+        for sym in coins:
+            ind = inds.get(sym)
+            if ind is None or not ind["sig"].iat[-1] or sym in open_coins:
+                continue
+            side = int(ind["sig"].iat[-1])
+            direction = "LONG" if side == 1 else "SHORT"
+            atr = float(ind["atr"].iat[-1])
+            if not math.isfinite(atr) or atr <= 0 or self.store.has_setup(st.setup_key(sym, direction, bar)):
+                continue
             try:
-                f2 = self.market.candles(sym, "2h", 300, now)
-                setups = playbook.analyse(f2, snap.frames["4h"], snap.frames["1d"], now)
-            except StaleData as error:
-                log.warning("playbook stale, skipped: %s", error)
+                px = self.market.open_at(sym, bar) or self.market.last_price(sym)
+            except Exception as error:  # noqa: BLE001
+                log.warning("supertrend price %s: %s", sym, type(error).__name__)
                 continue
-            except Exception:  # noqa: BLE001
-                log.exception("playbook analysis failed for %s", sym)
-                continue
-            for s in setups:
-                found += 1
-                key = playbook.setup_key(sym, s)
-                if self.store.has_setup(key):
-                    continue
-                why = None
-                if sym in open_syms:
-                    why = "already an open playbook signal on this coin"
-                elif side_count[s.direction] >= playbook.MAX_SAME_SIDE:
-                    why = f"already {playbook.MAX_SAME_SIDE} open playbook {s.direction} signals"
-                elif soon:
-                    why = f"news within {playbook.NEWS_HOURS}h: {soon[0].title}"
-                if why:
-                    log.info("PLAYBOOK NO TRADE %s %s: %s", sym, s.direction, why)
-                    continue
-                if self.publish_playbook(sym, snap, f2, s, now, news):
-                    open_syms.add(sym)
-                    side_count[s.direction] += 1
-        log.info("playbook scan done: %d coins, %d setups", len(snaps), found)
-
-    def publish_playbook(self, sym: str, snap, f2: pd.DataFrame, s: playbook.Setup, now: datetime, news: str) -> bool:
-        price = self.market.last_price(sym)
-        d = 1 if s.direction == "LONG" else -1
-        if (price - s.entry) * d <= 0:
-            log.info("playbook skip %s: live price already through the entry", sym)
-            return False
-        valid_until = now + playbook.VALID_FOR
-        key = playbook.setup_key(sym, s)
-        stamp = now.strftime("%Y%m%d%H%M")
-        png = playbook.draw(sym, f2, s, DATA / "charts" / f"PB_{sym.split('/')[0]}_{s.direction}_{stamp}.png")
-        caption, detail = playbook.signal_text(sym, s, price, now, valid_until, news, self.btc_text)
-        sid = self.store.add_signal({
-            "setup_key": key, "symbol": sym, "direction": s.direction, "created_at": iso(now),
-            "data_ts": iso(s.data_ts.to_pydatetime()), "source": SOURCE, "strategy": playbook.STRATEGY,
-            "entry_low": s.entry, "entry_high": s.entry, "entry": s.entry, "stop": s.stop_level,
-            "targets": [[f"TP{k}", px] for k, px in enumerate(s.tps, 1)], "status": "pending",
-            "valid_until": iso(valid_until), "stop_now": None, "checked_to": iso(now.replace(second=0, microsecond=0)),
-            "details": {"zone": s.zone, "sweep": s.sweep, "mss_level": s.mss_level, "fvg": s.fvg,
-                        "target_r": s.target_r, "price": price, "inside_tp1": (price - s.tps[0]) * d < 0,
-                        "btc": self.btc_text, "news": news, "chart": str(png)},
-        })
-        self.store.queue(f"sig{sid}", "signal", caption, now, photo=str(png))
-        self.store.queue(f"sig{sid}-detail", "detail", detail, now, reply_key=f"sig{sid}")
-        self.add_extras(sid, sym, now, f2, snap.frames, s.direction, s.entry, snap.funding, snap.oi_change_4h)
-        log.info("PLAYBOOK SIGNAL %s %s entry %.6g stop level %.6g", sym, s.direction, s.entry, s.stop_level)
-        return True
+            strategy = st.SHADOW if side_count[direction] >= st.MAX_SAME_SIDE else st.STRATEGY
+            row = st.new_signal(sym, side, bar, px, atr, strategy, SOURCE, self.btc_text, now)
+            sid = self.store.add_signal(row)
+            found += 1
+            open_coins.add(sym)
+            if strategy == st.STRATEGY:
+                side_count[direction] += 1
+                caption, detail = st.signal_text(row, now)
+                self.store.queue(f"sig{sid}", "signal", caption, now)
+                self.store.queue(f"sig{sid}-detail", "detail", detail, now, reply_key=f"sig{sid}")
+            log.info("SUPERTREND %s %s %s entry %.6g stop %.6g", strategy, sym, direction, row["entry"], row["stop"])
+        log.info("supertrend scan done: %d coins, %d new, %d open", len(inds), found, len(open_rows))
 
     def publish(self, sym, snap, c: setup.Candidate, now, *, btc_text, eth_text, news_text) -> None:
         f15 = snap.frames["trigger"]
@@ -306,7 +305,7 @@ class Analyst:
     # ---------- monitoring ----------
     def monitor(self, now: datetime) -> None:
         for row in self.store.open_signals(None):
-            pb = row["strategy"] == playbook.STRATEGY
+            st = row["strategy"] in (supertrend.STRATEGY, supertrend.SHADOW)
             since = parse(row["checked_to"])
             try:
                 candles = self.market.candles_since(row["symbol"], "1m", since, now)
@@ -314,11 +313,13 @@ class Analyst:
                 log.warning("monitor fetch failed %s: %s", row["symbol"], type(error).__name__)
                 continue
             candles = candles[candles["ts"] >= pd.Timestamp(since)]
-            changed, events = (playbook.step if pb else monitor.step)(row, candles)
+            changed, events = (supertrend.step if st else monitor.step)(row, candles)
             if changed:
                 self.store.update_signal(row["id"], **changed)
+            if row["strategy"] == supertrend.SHADOW:
+                continue  # tracked silently
             for k, ev in enumerate(events):
-                say = playbook.update_text if pb else messages.update
+                say = supertrend.update_text if st else messages.update
                 text = recovery.late_note(ev.at, now) + say(row["symbol"], row["direction"], ev.what, ev.extra)
                 self.store.queue(f"sig{row['id']}-ev-{iso(now)}-{k}", "update", text, now, reply_key=f"sig{row['id']}")
 
@@ -345,15 +346,17 @@ class Analyst:
         if local.hour == 7 and local.weekday() == 0 and self.store.flag(f"weekly|{local.date()}", now):
             self.store.queue(f"weekly|{local.date()}", "weekly", self.summary(
                 "📈 Weekly performance (all signals so far, live only)", self.store.all_signals()), now)
-        # The playbook strategy is reported on its own, never mixed into the ICT numbers.
-        if local.hour == 7 and self.store.flag(f"pb-daily|{local.date()}", now):
+        # The SuperTrend strategy is reported on its own, never mixed into the ICT numbers.
+        st = supertrend
+        if local.hour == 7 and self.store.flag(f"st-daily|{local.date()}", now):
             start = now - timedelta(days=1)
-            self.store.queue(f"pb-daily|{local.date()}", "daily", playbook.summary(
-                "📘 Playbook daily summary (last 24h)", self.store.signals_between(start, now, playbook.STRATEGY)), now)
-        if local.hour == 7 and local.weekday() == 0 and self.store.flag(f"pb-weekly|{local.date()}", now):
-            self.store.queue(f"pb-weekly|{local.date()}", "weekly", playbook.summary(
-                "📘 Playbook weekly performance (all signals so far, live only)",
-                self.store.all_signals(playbook.STRATEGY)), now)
+            self.store.queue(f"st-daily|{local.date()}", "daily", st.summary(
+                "📈 SuperTrend daily summary (last 24h)", self.store.signals_between(start, now, st.STRATEGY),
+                self.store.signals_between(start, now, st.SHADOW)), now)
+        if local.hour == 7 and local.weekday() == 0 and self.store.flag(f"st-weekly|{local.date()}", now):
+            self.store.queue(f"st-weekly|{local.date()}", "weekly", st.summary(
+                "📈 SuperTrend weekly performance (all signals so far, live only)",
+                self.store.all_signals(st.STRATEGY), self.store.all_signals(st.SHADOW)), now)
 
     @staticmethod
     def summary(title: str, rows) -> str:
@@ -394,6 +397,10 @@ class Analyst:
             except Exception:  # noqa: BLE001
                 log.exception("scan failed")
             log.info("scan took %.0fs", time.monotonic() - t0)
+        try:
+            self.supertrend_tick(now)  # before the monitor, so a new 4h decision is applied in this tick
+        except Exception:  # noqa: BLE001
+            log.exception("supertrend scan failed")
         self.prealerts(now)  # every tick: an hourly scan could miss the 20-40 minute window
         try:
             self.monitor(now)
@@ -425,7 +432,7 @@ def main() -> None:
     now = datetime.now(UTC)
     analyst.store.queue(f"start|{iso(now)}", "status",
                         "🤖 ICT analyst started. Scanning the top 50 Binance futures coins + BTC/ETH every hour, on 1H candles.\n"
-                        "📘 Also scanning the separate playbook strategy (4H zones, 2H candles) every 2 hours.\n"
+                        "📈 Also tracking SuperTrend (top 20 coins, 4h candles) as a separate WATCH-ONLY signal.\n"
                         + messages.LABEL, now)
     STOP_FILE.unlink(missing_ok=True)
     while not STOP_FILE.exists():

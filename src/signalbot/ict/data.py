@@ -116,6 +116,24 @@ class Market:
         self._cache[key] = (now, df)
         return df
 
+    def candles_uncached(self, symbol: str, tf: str, limit: int, now: datetime) -> pd.DataFrame:
+        """Closed candles fetched fresh and never cached, so other strategies' frames are not changed."""
+        try:
+            rows = self.ex.fetch_ohlcv(symbol, tf, limit=limit + 1)
+        except ccxt.NetworkError:
+            time.sleep(2)
+            rows = self.ex.fetch_ohlcv(symbol, tf, limit=limit + 1)
+        df = closed_only(rows, tf, now)
+        check_fresh(df, tf, now, symbol)
+        return df
+
+    def open_at(self, symbol: str, t: datetime) -> float | None:
+        """Open price of the 1m candle that starts at t (known even while that candle is still forming)."""
+        rows = self.ex.fetch_ohlcv(symbol, "1m", since=int(t.timestamp() * 1000), limit=1)
+        if rows and int(rows[0][0]) == int(t.timestamp() * 1000):
+            return float(rows[0][1])
+        return None
+
     def candles_since(self, symbol: str, tf: str, since: datetime, now: datetime) -> pd.DataFrame:
         rows: list[list[float]] = []
         cursor = int(since.timestamp() * 1000)
