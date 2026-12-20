@@ -102,7 +102,7 @@ Inspired by AdaptiveTrend (arXiv 2602.11708, a preprint that hasn't been peer re
 
 ## Claude review
 
-- **Command:** `C:\Users\Eplanet\.local\bin\claude.exe -p`, with:
+- **Command:** `C:\Users\<you>\.local\bin\claude.exe -p`, with:
   - JSON output and a fixed JSON schema
   - only web search and web fetch, so it can't run commands or edit files
   - no MCP servers, no settings files and no saved session

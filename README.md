@@ -10,23 +10,30 @@
 
 # Crypto Trading Signal
 
-**An open-source framework for collecting crypto market data, finding trade setups,
-and checking honestly whether they'd work after costs.**
+**An open-source crypto signal project: market data collection, honest backtesting,
+and a 24/7 Telegram signal analyst whose live results are tracked in public.**
 
 > [!IMPORTANT]
-> **This is a research framework, not a profit bot.** Round 1 tested 5 strategies
-> with strict walk-forward validation, and **found no edge after costs**. All five
-> were rejected. Only two made any test trades, and both lost money after costs.
-> [See the results](#round-1-results).
+> **No strategy here has a proven edge.** Every strategy tested so far failed the
+> strict tests, including the ones that send live signals. Live signals are sent
+> **to observe them, not to trade them**, and every message says so.
+> [See all results](#results-so-far).
 >
-> It never places orders and doesn't need exchange API keys. Telegram alerts and
-> LLM review aren't built yet.
+> It never places orders and doesn't need exchange API keys.
 
-**Contents:** [Features](#features) · [How it works](#how-it-works) ·
-[Results](#round-1-results) · [Method](#how-the-research-works) ·
-[Quickstart](#quickstart) · [Claude Code](#built-with-claude-code) ·
-[Roadmap](#roadmap) · [FAQ](#faq) · [Contributing](#contributing) ·
-[Disclaimer](#disclaimer)
+**Contents:** [What's inside](#whats-inside) · [Signal Analyst](#signal-analyst) ·
+[Results so far](#results-so-far) · [How it works](#how-it-works) ·
+[Method](#how-the-research-works) · [Quickstart](#quickstart) ·
+[Claude Code](#built-with-claude-code) · [Roadmap](#roadmap) · [FAQ](#faq) ·
+[Contributing](#contributing) · [Disclaimer](#disclaimer)
+
+## What's inside
+
+| Part | What it does | Status |
+|---|---|---|
+| **Research framework** (`signalbot` CLI) | Collects candles, funding and open interest into TimescaleDB, then runs walk-forward backtests with costs, random-entry baselines and strict pass rules | Done. Rounds 1 and 2 found no edge |
+| **Signal Analyst** (`signalbot.ict`) | Scans Binance USDT perpetuals around the clock and sends signals to Telegram: ICT setups every hour and SuperTrend (watch-only) every 4 hours. Tracks every signal's result | **Running live**, results tracked |
+| **Telegram observation bot** (`signalbot.bot`) | Sent the round 2 strategies (H3, H3-fast, T6) as "observe only" signals, with a Claude news review that could veto them | Switched off on 20 Dec 2026 (3 closed trades, all losses) |
 
 ## Features
 
@@ -35,17 +42,82 @@ and checking honestly whether they'd work after costs.**
   whether data is fresh.
 - **Point-in-time features:** 15m, 30m, 1h and 4h data, with each value used only
   once it's known.
-- **Three setup types:** trend pullback (A), range breakout (B) and failed breakout
-  (C), as 5 strategies with 22 base variants.
-- **Market regime filter:** trend, range and chaos. By default, it blocks altcoin
-  longs while BTC is in a downtrend.
 - **Backtester:** fees, slippage, funding, position limits, missing candles and
   trading halts.
-- **Scanner:** `signalbot scan` uses the same signal code as the backtester and
-  prints setups with their data times and sources. It sends nothing.
 - **Research tools:** walk-forward tests, random-entry and buy-and-hold baselines,
-  strict promotion rules, a trial log, and Markdown reports with charts.
-- **Tests:** over 1,200 unit and database tests, including look-ahead checks.
+  strict promotion rules, a hash-chained trial log, and Markdown reports with charts.
+- **Live Signal Analyst:** Telegram signals with charts, follow-up messages for
+  entries, targets and stops, results in R after costs, daily and weekly reports,
+  session pre-alerts, a news block, and a recovery report after downtime.
+- **Tests:** about 1,900 unit and database tests, including look-ahead checks.
+
+## Signal Analyst
+
+A single Python program (`uv run python -m signalbot.ict`) that runs 24/7. It only
+reads **public** Binance futures data through [ccxt](https://github.com/ccxt/ccxt),
+so it can't trade. It keeps its own records in a small SQLite file
+(`data/ict/ict.sqlite`) and needs only `TELEGRAM_BOT_TOKEN` and `TELEGRAM_CHAT_ID`
+in `.env`.
+
+It sends two separate signal types. Each type has its own label, limits and reports,
+and their numbers are never mixed:
+
+**1. ICT setups: "🧪 UNTESTED ICT SETUP"**
+- **When:** after every 1-hour close, on the top 50 coins by volume plus BTC and ETH.
+- **Rules:** the 4H trend sets the direction. Then it needs a liquidity sweep, a
+  market structure shift (MSS) and a fair value gap (FVG) on 1H. Entry is a limit
+  order in the FVG, with up to 3 targets.
+- **Filters:** a high-impact USD news block, BTC moving hard against the trade,
+  crowded funding, one signal per coin, and at most 3 open signals per direction.
+- **Tracking:** fill, cancel, targets, stop and time exit on 1-minute candles. Results
+  are in R after 0.14% round-trip costs.
+- An extra info-only reply lists confirmations from other timeframes and data. These
+  never choose a signal.
+
+**2. SuperTrend: "📈 SUPERTREND — WATCH ONLY"** (added 21 Dec 2026)
+- **When:** after every 4-hour close, on the top 20 coins.
+- **Rules:** SuperTrend(7, 4) flips. Long only above EMA 200 with MACD momentum
+  rising, short the mirror. Market entry, stop 3 × ATR(14) reset after each 4H close.
+  It exits on the stop or when SuperTrend flips the other way.
+- **Why watch-only:** in a walk-forward test it came closest of everything tested,
+  but it **did not pass**. See [results](#results-so-far).
+- At most 3 open signals per direction are sent. Extra ones are tracked silently, so
+  the full result can still be compared with the backtest.
+- **Judging:** after 100 closed trades or on 30 June 2027. It stays only if the
+  average result is above 0R and the profit factor is at least 1.10.
+  Plan: [docs/supertrend-watch-plan.md](docs/supertrend-watch-plan.md).
+
+On Windows, `scripts\start_ict.ps1` starts it in its own window and restarts it if it
+crashes. To stop it, write any text to `data\ict\STOP` (`scripts\stop_ict.ps1` does
+this).
+
+## Results so far
+
+**R** is a trade's result compared with the risk planned before entry: -1R means
+losing that amount. All results are averages per trade, after costs.
+
+| Test | Data | Trades | Avg R | Profit factor | Verdict |
+|---|---|---:|---:|---:|---|
+| Round 1: 5 strategies (A, B, C) | 2023-09 to 2026-09, walk-forward | 485 | -0.10 to -0.30 | 0.62-0.86 | All rejected |
+| Round 2: H1, H2a, H2b, H3 | 2023-09 to 2026-09, walk-forward | see reports | - | - | All rejected |
+| ICT, live rules (1H) | 2023-2025 | 1,403 | -0.17 | 0.76 | Failed, worse than random |
+| ICT, same rules | 2020-2022 (fresh data) | 343 | -0.07 | - | Failed |
+| ICT V2 (best of 6 versions) | 2023-2025 | 124 | +0.33 | 1.62 | Failed: luck (-0.02R on 2020-2022) |
+| Supply/demand zones (3 versions) | 2023-2025 | about 1,000 each | -0.12 to -0.25 | - | Failed |
+| SMC zone playbook | 2023-2025 | 34 | -0.29 | 0.62 | Failed, removed from the live bot |
+| Funding-rate reversal (2 versions) | 2020-2025 | 1,126-1,971 | -0.01 to -0.04 | 0.97 (first) | Failed |
+| Momentum (T6 rules) | 2020-2025 | 1,540 | -0.00 | 0.99 | Failed |
+| Donchian breakout | 2020-2025 | 2,063 | +0.04 | 1.09 | Failed, no better than random |
+| **SuperTrend flip** (tuned on 2020-2023) | **2024-2025, unseen** | **692** | **+0.05** | **1.10** | **Failed narrowly.** Beat random 20/20, but p = 0.24. Now live, watch-only |
+
+**Live Signal Analyst results** (ICT, since 12 Dec 2026): 13 closed trades, -0.60R
+average. That's far too few to judge, but no sign of an edge.
+
+> [!NOTE]
+> The ICT, zone, funding, momentum, breakout and SuperTrend tests used separate
+> scripts and downloaded Binance archive data that aren't in this repo. Each had a
+> written plan with a pass mark, locked (SHA-256) before any result. Data from
+> January to August 2026 was kept back and has not been used for any of them.
 
 ## How it works
 
@@ -59,7 +131,7 @@ flowchart TB
 
     DB -->|research login| MD[Point-in-time readers<br/>and holdout guard]
     MD --> FE[Features and regime filter]
-    FE --> SET[Setups A, B and C]
+    FE --> SET[Setups]
 
     subgraph Research
         SET --> BT[Backtester<br/>fees, slippage, funding]
@@ -68,21 +140,16 @@ flowchart TB
         WF --> REP[Reports and<br/>promotion rules]
     end
 
-    subgraph Live
-        SET --> SC[Scanner<br/>prints to terminal]
-        SC -.-> LLM[LLM review<br/>planned]
-        LLM -.-> TG[Telegram alerts<br/>planned]
-        TG -.-> OUT[Outcome tracking<br/>planned]
+    subgraph Live["Signal Analyst (24/7)"]
+        PUB[Public Binance data] --> ICT[ICT setups<br/>every 1H]
+        PUB --> ST[SuperTrend<br/>every 4H, watch-only]
+        ICT --> TG[Telegram signals<br/>and updates]
+        ST --> TG
+        TG --> TR[Result tracking<br/>and reports]
     end
-
-    classDef planned stroke-dasharray: 5 5
-    class LLM,TG,OUT planned
 ```
 
-Dashed parts aren't built yet. The scanner's setups are only candidates: none of
-these strategies has been approved.
-
-## Round 1 results
+## Round 1 results (details)
 
 The walk-forward test ran from 1 September 2023 to 1 September 2026, with 12 test
 periods. It used monthly watchlists of Binance USDT perpetuals. **R** is a trade's
@@ -384,31 +451,29 @@ To continue development with Claude Code:
 | Phase | Status |
 |---|---|
 | 1. Data collection and database | **Done** |
-| 2. Scanner and backtester | **Round 1 done:** no edge found |
-| 3. News and event research, with LLM review | Planned |
-| 4. Telegram alerts, updates and audit log | Planned |
-| 5. Custom MCP server and scheduled Claude Code reviews | Planned |
-| 6. Paper trading for 4-8 weeks, with a dashboard | Planned, and only for a strategy that passes every earlier test |
-| 7. Controlled release (signals only) | Planned |
+| 2. Scanner and backtester | **Done:** rounds 1 and 2 found no edge |
+| 3. News and event research, with LLM review | Built for the observation bot (Claude veto), now switched off |
+| 4. Telegram alerts, updates and audit log | **Done:** Signal Analyst running live |
+| 5. Custom MCP server and scheduled Claude Code reviews | Partly: read-only PostgreSQL MCP |
+| 6. Paper trading for 4-8 weeks, with a dashboard | Live watch-only tracking now. Real paper trading only for a strategy that passes every test |
+| 7. Controlled release (signals only) | Not until a strategy passes |
 
-**Round 2 ideas.** None has been approved or tested:
-
-- Look for setups with bigger moves, so costs take up less of each result.
-- Collect order-book data to calibrate slippage.
-- Use better-matched random entries, and choose the method before seeing results.
-- Test fewer ideas, with the rules written down first.
-- Add new data as time passes, instead of reusing the same test period.
-
-Every new idea adds to the 176 variants already tested, making it harder to tell a
-real edge from luck.
+**Next:** let SuperTrend collect 100 live trades, then judge it by the rule fixed in
+advance. Every new idea adds to the variants already tested, making it harder to tell
+a real edge from luck, so new ideas need a written plan first.
 
 ## FAQ
 
 **Will this make me money?**
-There's no evidence that it will. Every strategy in round 1 was rejected.
+There's no evidence that it will. Every strategy tested so far failed, and the live
+signals are sent to observe them, not to trade them.
 
 **Can it trade for me?**
 No. It doesn't place orders, and doesn't need exchange keys.
+
+**Why send live signals if nothing passed?**
+Live data is the only data that can't have been used in testing. Tracking signals
+openly, with costs, is a fair way to check them. Each message says it's watch-only.
 
 **Why publish a failed result?**
 Because only showing good results is misleading. The data checks, backtester and
