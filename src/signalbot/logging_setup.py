@@ -26,19 +26,22 @@ class RedactingFormatter(logging.Formatter):
         return text
 
 
-def setup_logging(config: LoggingConfig, secrets: Iterable[str] = ()) -> None:
-    path = config.file if config.file.is_absolute() else PROJECT_ROOT / config.file
-    path.parent.mkdir(parents=True, exist_ok=True)
+def setup_logging(
+    config: LoggingConfig, secrets: Iterable[str] = (), *, to_file: bool = True
+) -> None:
     formatter = RedactingFormatter(secrets)
-    handlers: list[logging.Handler] = [
-        logging.StreamHandler(),
-        RotatingFileHandler(
-            path,
-            maxBytes=config.max_bytes,
-            backupCount=config.backup_count,
-            encoding="utf-8",
-        ),
-    ]
+    handlers: list[logging.Handler] = [logging.StreamHandler()]
+    if to_file:
+        path = config.file if config.file.is_absolute() else PROJECT_ROOT / config.file
+        path.parent.mkdir(parents=True, exist_ok=True)
+        handlers.append(
+            RotatingFileHandler(
+                path,
+                maxBytes=config.max_bytes,
+                backupCount=config.backup_count,
+                encoding="utf-8",
+            )
+        )
     for handler in handlers:
         handler.setFormatter(formatter)
     logging.basicConfig(level=config.level, handlers=handlers, force=True)

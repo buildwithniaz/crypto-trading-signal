@@ -36,6 +36,7 @@ def test_wrapper_only_exposes_public_market_data() -> None:
         "mark_prices_5m",
         "markets",
         "open_interest",
+        "quote",
         "server_time",
     }
 

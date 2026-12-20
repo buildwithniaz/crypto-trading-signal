@@ -1,4 +1,7 @@
-"""Database users that can only read: one for the Postgres MCP, one for research."""
+"""Limited database users: the Postgres MCP and research can only read.
+
+The Telegram bot can also write to its own tables, but never delete from them.
+"""
 
 from collections.abc import Callable, Sequence
 
@@ -22,6 +25,33 @@ RESEARCH_RELATIONS = (
     ("research", "funding_rates"),
     ("research", "funding_gaps"),
 )
+
+
+# What the bot may read from the collector, for freshness and price checks.
+BOT_RELATIONS = (
+    ("public", "candles"),
+    ("public", "funding_rates"),
+    ("public", "universe_snapshots"),
+    ("public", "universe_members"),
+    ("public", "collection_runs"),
+)
+# Enough to see when open interest was read, but not its values.
+BOT_OI_COLUMNS = ("exchange", "symbol", "timeframe", "timestamp", "source")
+# The only columns the bot can change after a row is saved. It can't change a
+# message's text or any event, and it can't delete anything.
+BOT_UPDATES = {
+    "signals": ("status", "state", "reason", "updated_at"),
+    "messages": ("status", "finished_at", "telegram_message_id"),
+    "send_attempts": ("finished_at", "outcome", "error"),
+    "settings": ("value", "updated_at"),
+    "uptime": ("last_seen",),
+}
+# Rows here can only be added: what was known before each outcome can't change.
+BOT_TABLES = (*BOT_UPDATES, "signal_events", "reviews", "scan_runs")
+
+
+class UnsafeBotLogin(RuntimeError):
+    """This database user can do more than the bot is allowed to."""
 
 
 class UnsafeResearchLogin(RuntimeError):
@@ -65,6 +95,59 @@ def ensure_research_role(engine: Engine, role: str, password: str) -> None:
     _ensure_role(engine, role, password, "300s", grants)
 
 
+def ensure_bot_role(engine: Engine, role: str, password: str) -> None:
+    """Create the bot's role, or reset it. Needs migration 0008."""
+
+    def grants(name: sql.Identifier, owner: sql.Identifier) -> Sequence[sql.Composed]:
+        def columns(names: Sequence[str]) -> sql.Composed:
+            return sql.SQL(", ").join(map(sql.Identifier, names))
+
+        return [
+            sql.SQL("REVOKE ALL ON ALL TABLES IN SCHEMA bot FROM {}").format(name),
+            sql.SQL("REVOKE ALL ON ALL SEQUENCES IN SCHEMA bot FROM {}").format(name),
+            sql.SQL("GRANT USAGE ON SCHEMA bot TO {}").format(name),
+            sql.SQL("GRANT USAGE ON ALL SEQUENCES IN SCHEMA bot TO {}").format(name),
+            *(
+                sql.SQL("GRANT SELECT ON {} TO {}").format(sql.Identifier(*relation), name)
+                for relation in BOT_RELATIONS
+            ),
+            sql.SQL("GRANT SELECT ({}) ON public.open_interest TO {}").format(
+                columns(BOT_OI_COLUMNS), name
+            ),
+            *(
+                sql.SQL("GRANT SELECT, INSERT ON {} TO {}").format(
+                    sql.Identifier("bot", table), name
+                )
+                for table in BOT_TABLES
+            ),
+            *(
+                sql.SQL("GRANT UPDATE ({}) ON {} TO {}").format(
+                    columns(changed), sql.Identifier("bot", table), name
+                )
+                for table, changed in BOT_UPDATES.items()
+            ),
+        ]
+
+    _ensure_role(engine, role, password, "30s", grants, read_only=False)
+
+
+def require_bot_login(engine: Engine) -> None:
+    """Refuse any user that can read OI values, delete messages or change candles."""
+    with engine.connect() as connection:
+        user, unsafe = connection.execute(
+            text(
+                "SELECT current_user, "
+                "has_column_privilege('public.open_interest', 'value', 'SELECT') "
+                "OR has_column_privilege('public.open_interest', 'amount', 'SELECT') "
+                "OR has_table_privilege('bot.messages', 'DELETE') "
+                "OR has_column_privilege('bot.messages', 'text', 'UPDATE') "
+                "OR has_table_privilege('public.candles', 'INSERT, UPDATE, DELETE')"
+            )
+        ).one()
+    if unsafe is not False:
+        raise UnsafeBotLogin(f"{user} can do too much: use the bot's database user")
+
+
 def require_research_login(engine: Engine) -> None:
     """Refuse any user that can read the original open interest, such as the owner."""
     with engine.connect() as connection:
@@ -88,8 +171,10 @@ def _ensure_role(
     password: str,
     statement_timeout: str,
     grants: Callable[[sql.Identifier, sql.Identifier], Sequence[sql.Composed]],
+    *,
+    read_only: bool = True,
 ) -> None:
-    """Create a read-only role, or reset an existing one to exactly these limits.
+    """Create a limited role, or reset an existing one to exactly these limits.
 
     What it can't do is enforced by its missing privileges. The read-only
     default is only an extra safeguard, because a session can turn it off.
@@ -122,7 +207,9 @@ def _ensure_role(
                     "ALTER ROLE {} WITH LOGIN NOSUPERUSER NOCREATEDB NOCREATEROLE "
                     "NOREPLICATION NOBYPASSRLS CONNECTION LIMIT 8 PASSWORD {}"
                 ).format(name, sql.Literal(hashed)),
-                sql.SQL("ALTER ROLE {} SET default_transaction_read_only = on").format(name),
+                sql.SQL("ALTER ROLE {} SET default_transaction_read_only = {}").format(
+                    name, sql.SQL("on" if read_only else "off")
+                ),
                 sql.SQL("ALTER ROLE {} SET statement_timeout = {}").format(
                     name, sql.Literal(statement_timeout)
                 ),

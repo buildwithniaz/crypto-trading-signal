@@ -114,6 +114,35 @@ max_positions = 5
 max_same_direction = 3
 max_open_risk = 0.025
 
+[telegram]
+# On for live observation, approved by the user on 4 December 2026.
+scanning_enabled = true
+summary_time_utc = "01:00"
+summary_max_delay_hours = 6
+entry_window_minutes = 15
+scan_timeout_seconds = 240
+poll_seconds = 20
+price_max_age_seconds = 150
+# The largest allowed difference between the latest 1m candle and a live quote.
+price_max_difference = 0.01
+# Opus reviews, approved by the user on 4 December 2026.
+review = "claude"
+# Not on PATH on this PC, so its path is given. "~" is the home folder.
+review_command = "~/.local/bin/claude.exe"
+# Opus, fixed for the whole observation (the user's decision, 4 December 2026).
+review_model = "claude-opus-5-5"
+review_daily_limit = 10
+review_timeout_seconds = 240
+review_concurrency = 2
+# Separate from the collector's log: on Windows, two programs can't rotate one file.
+log_file = "logs/bot.log"
+# Every setup keeps the observe-only label unless it's listed here AND its record
+# in config/promotions passes every check (see bot/promotion.py). None qualify.
+approved = []
+# The strategies under live observation. Their rules are fixed in
+# docs/live-observation-plan.md. A, B and C are no longer scanned live.
+strategies = ["H3", "H3-fast", "T6"]
+
 [logging]
 level = "INFO"
 file = "logs/signalbot.log"
