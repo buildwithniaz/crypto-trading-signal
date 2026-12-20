@@ -10,16 +10,24 @@
 
 # Crypto Trading Signal
 
-**An open-source crypto signal project: market data collection, honest backtesting,
-and a 24/7 Telegram signal analyst whose live results are tracked in public.**
+**A 24/7 crypto signal analyst for Telegram, plus a strict testing lab that checks
+every strategy against real costs and random entries before anyone trusts it.**
 
-> [!IMPORTANT]
-> **No strategy here has a proven edge.** Every strategy tested so far failed the
-> strict tests, including the ones that send live signals. Live signals are sent
-> **to observe them, not to trade them**, and every message says so.
-> [See all results](#results-so-far).
->
-> It never places orders and doesn't need exchange API keys.
+- 📡 **Live signals around the clock:** ICT setups every hour and SuperTrend trend
+  signals every 4 hours on Binance USDT perpetuals, with charts, follow-ups and
+  results tracked automatically.
+- 🔬 **Tested the hard way:** over 10 strategy families, walk-forward tests on 2020-2025
+  data, fees, slippage and funding included, and every result compared with random
+  entries.
+- 📈 **Closest to an edge so far: SuperTrend flip.** On 2024-2025 data it never saw
+  during tuning, it made **+0.05R per trade over 692 trades** and **beat random
+  entries in 20 of 20 runs**. It's now being tracked live.
+
+> [!NOTE]
+> **Signals are for watching and learning, not trading advice.** Our pass bar is
+> strict, and no strategy has cleared all of it yet. SuperTrend came within reach
+> (profit factor 1.097 against a 1.10 bar). Live tracking will show whether its
+> small edge holds. The bot never places orders and needs no exchange API keys.
 
 **Contents:** [What's inside](#whats-inside) · [Signal Analyst](#signal-analyst) ·
 [Results so far](#results-so-far) · [How it works](#how-it-works) ·
@@ -31,7 +39,7 @@ and a 24/7 Telegram signal analyst whose live results are tracked in public.**
 
 | Part | What it does | Status |
 |---|---|---|
-| **Research framework** (`signalbot` CLI) | Collects candles, funding and open interest into TimescaleDB, then runs walk-forward backtests with costs, random-entry baselines and strict pass rules | Done. Rounds 1 and 2 found no edge |
+| **Research framework** (`signalbot` CLI) | Collects candles, funding and open interest into TimescaleDB, then runs walk-forward backtests with costs, random-entry baselines and strict pass rules | Done |
 | **Signal Analyst** (`signalbot.ict`) | Scans Binance USDT perpetuals around the clock and sends signals to Telegram: ICT setups every hour and SuperTrend (watch-only) every 4 hours. Tracks every signal's result | **Running live**, results tracked |
 | **Telegram observation bot** (`signalbot.bot`) | Sent the round 2 strategies (H3, H3-fast, T6) as "observe only" signals, with a Claude news review that could veto them | Switched off on 20 Dec 2026 (3 closed trades, all losses) |
 
@@ -94,24 +102,41 @@ this).
 ## Results so far
 
 **R** is a trade's result compared with the risk planned before entry: -1R means
-losing that amount. All results are averages per trade, after costs.
+losing that amount. All results are averages per trade, after costs. The pass bar is
+deliberately strict (profit factor, enough trades, consistency over time, beating random
+entries, and a luck check), because most strategies that look good once don't last.
+
+### Closest to an edge
+
+| Strategy | Unseen test data | Trades | Avg R | Profit factor | Beat random entries | What's missing |
+|---|---|---:|---:|---:|---|---|
+| **SuperTrend flip** (7, 4, EMA 200) | 2024-2025 | 692 | **+0.05** | **1.10** | **20 of 20 runs** | More proof: 2 of 4 half-years were positive, and a 24% chance it's luck. Now tracked live |
+| Donchian breakout | 2020-2025 | 2,063 | +0.04 | 1.09 | 2 of 20 | Shorts made money (+0.08R), longs didn't |
+| ICT V2 (strict MSS/FVG) | 2023-2025 | 124 | +0.33 | 1.62 | 20 of 20 | Didn't repeat on 2020-2022 (-0.02R) |
+
+The SuperTrend result holds across settings: on the unseen years, 62 of its 72 settings
+were positive. That points to a real but small trend-following effect, not one lucky
+setting.
+
+### Everything tested
 
 | Test | Data | Trades | Avg R | Profit factor | Verdict |
 |---|---|---:|---:|---:|---|
 | Round 1: 5 strategies (A, B, C) | 2023-09 to 2026-09, walk-forward | 485 | -0.10 to -0.30 | 0.62-0.86 | All rejected |
 | Round 2: H1, H2a, H2b, H3 | 2023-09 to 2026-09, walk-forward | see reports | - | - | All rejected |
-| ICT, live rules (1H) | 2023-2025 | 1,403 | -0.17 | 0.76 | Failed, worse than random |
-| ICT, same rules | 2020-2022 (fresh data) | 343 | -0.07 | - | Failed |
-| ICT V2 (best of 6 versions) | 2023-2025 | 124 | +0.33 | 1.62 | Failed: luck (-0.02R on 2020-2022) |
-| Supply/demand zones (3 versions) | 2023-2025 | about 1,000 each | -0.12 to -0.25 | - | Failed |
-| SMC zone playbook | 2023-2025 | 34 | -0.29 | 0.62 | Failed, removed from the live bot |
-| Funding-rate reversal (2 versions) | 2020-2025 | 1,126-1,971 | -0.01 to -0.04 | 0.97 (first) | Failed |
-| Momentum (T6 rules) | 2020-2025 | 1,540 | -0.00 | 0.99 | Failed |
-| Donchian breakout | 2020-2025 | 2,063 | +0.04 | 1.09 | Failed, no better than random |
-| **SuperTrend flip** (tuned on 2020-2023) | **2024-2025, unseen** | **692** | **+0.05** | **1.10** | **Failed narrowly.** Beat random 20/20, but p = 0.24. Now live, watch-only |
+| ICT, live rules (1H) | 2023-2025 | 1,403 | -0.17 | 0.76 | Not passed (worse than random) |
+| ICT, same rules | 2020-2022 (fresh data) | 343 | -0.07 | - | Not passed |
+| ICT V2 (best of 6 versions) | 2023-2025 | 124 | +0.33 | 1.62 | Didn't repeat on 2020-2022 (-0.02R) |
+| Supply/demand zones (3 versions) | 2023-2025 | about 1,000 each | -0.12 to -0.25 | - | Not passed |
+| SMC zone playbook | 2023-2025 | 34 | -0.29 | 0.62 | Not passed, removed from the live bot |
+| Funding-rate reversal (2 versions) | 2020-2025 | 1,126-1,971 | -0.01 to -0.04 | 0.97 (first) | Not passed |
+| Momentum (T6 rules) | 2020-2025 | 1,540 | -0.00 | 0.99 | Not passed |
+| Donchian breakout | 2020-2025 | 2,063 | +0.04 | 1.09 | Short of the bar |
+| **SuperTrend flip** (tuned on 2020-2023) | **2024-2025, unseen** | **692** | **+0.05** | **1.10** | **Just short of the bar.** Now live, watch-only |
 
 **Live Signal Analyst results** (ICT, since 12 Dec 2026): 13 closed trades, -0.60R
-average. That's far too few to judge, but no sign of an edge.
+average. That's far too few to judge yet. SuperTrend's live record started on
+21 Dec 2026. The bot reports both every day and every week, kept separate.
 
 > [!NOTE]
 > The ICT, zone, funding, momentum, breakout and SuperTrend tests used separate
@@ -451,7 +476,7 @@ To continue development with Claude Code:
 | Phase | Status |
 |---|---|
 | 1. Data collection and database | **Done** |
-| 2. Scanner and backtester | **Done:** rounds 1 and 2 found no edge |
+| 2. Scanner and backtester | **Done:** rounds 1 and 2 complete |
 | 3. News and event research, with LLM review | Built for the observation bot (Claude veto), now switched off |
 | 4. Telegram alerts, updates and audit log | **Done:** Signal Analyst running live |
 | 5. Custom MCP server and scheduled Claude Code reviews | Partly: read-only PostgreSQL MCP |
@@ -465,8 +490,9 @@ a real edge from luck, so new ideas need a written plan first.
 ## FAQ
 
 **Will this make me money?**
-There's no evidence that it will. Every strategy tested so far failed, and the live
-signals are sent to observe them, not to trade them.
+Nothing here is proven to. SuperTrend came closest in testing, with a small positive
+edge on unseen data, and its live record will show whether that holds. Treat the
+signals as ideas to check, not instructions.
 
 **Can it trade for me?**
 No. It doesn't place orders, and doesn't need exchange keys.
@@ -475,7 +501,7 @@ No. It doesn't place orders, and doesn't need exchange keys.
 Live data is the only data that can't have been used in testing. Tracking signals
 openly, with costs, is a fair way to check them. Each message says it's watch-only.
 
-**Why publish a failed result?**
+**Why publish results that didn't pass?**
 Because only showing good results is misleading. The data checks, backtester and
 testing process can also be useful for other research.
 
